@@ -202,6 +202,26 @@ Membership in the `docker` group is effectively root on the host. Dedicate the m
 
 **E-mail quota.** Resend's free plan allows 100 e-mails per day, and received mail counts as well as sent mail, so each e-mailed job uses two. When the provider answers that a limit is reached, results are kept and sent after the limit resets (midnight UTC for the daily quota) without using up their retries, and the job shows "Delayed, e-mail limit reached". Session runs send no e-mail. Results can always be downloaded from the portal.
 
+### 3b. Alternative: Docker Compose behind Traefik
+
+If the server already runs a Traefik reverse proxy on an external Docker network, use [`compose.yaml`](compose.yaml) instead of systemd. It runs the web portal and the worker as two containers from one image. The web container joins the proxy network and publishes no host port. The worker has no network and gets the Docker socket (see Security model).
+
+```sh
+# 1. Sandbox images. The Orbiter build is heavy: on a shared server limit it with a dedicated builder.
+mkdir -p .build/images && curl -L https://codeload.github.com/abetten/orbiter/tar.gz/2bf9bdaad3b8721fcc63bc3bf50a0970e389a91e -o .build/images/source.tar.gz
+docker buildx create --name orbiter-build --driver docker-container --driver-opt memory=3g --driver-opt cpuset-cpus=0-1
+docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target orbiter --build-arg JOBS=2 -t orbiter-engine:pilot .build/images
+docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target latex -t orbiter-tex:pilot .build/images
+docker buildx rm orbiter-build
+
+# 2. Configuration: copy .env.example to .env (mode 0600) and fill it in,
+#    including DOMAIN, DOCKER_GID and CLIENT_IP_HEADER.
+# 3. Start
+docker compose up -d --build
+```
+
+Set `CLIENT_IP_HEADER=CF-Connecting-IP` when the site sits behind Cloudflare, and attach a middleware that only admits your CDN through `TRAEFIK_MIDDLEWARES` if you do not want the origin reachable directly. After an upgrade run `docker compose up -d --build`, which restarts both services.
+
 ### 4. Resource profile
 
 By default the worker runs one job at a time with 2 GiB and 1 CPU, which suits a dedicated server. On a small or shared test machine, give it smaller limits and let a few jobs run side by side. Copy [`deploy/orbiter-worker.env.example`](deploy/orbiter-worker.env.example) to `/etc/orbiter-worker.env` and restart the worker.
@@ -246,6 +266,7 @@ inputs.go, pipeline.go  Attachments and multi-step command plans
 worker.go, terminal.go  Job runner, Docker invocation, live transcript
 web/                  React front end (TypeScript), bundled into public/app.js
 sandbox/Dockerfile    Orbiter and pdfLaTeX images
+Dockerfile, compose.yaml   container image and Compose deployment
 deploy/               systemd units and worker limits example
 ```
 
