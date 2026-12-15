@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -34,6 +35,7 @@ func decode(b any) []File {
 
 type Mail struct {
 	ID, From, Subject, Text string
+	HTML                    string `json:"html"`
 	To                      []string
 	ReceivedFor             []string `json:"received_for"`
 	CC, BCC                 []string
@@ -193,7 +195,7 @@ func (a *App) ingest(m Mail) (err error) {
 		log.Printf("Ignored e-mail %s: not addressed only to the inbox", m.ID)
 		return
 	}
-	if email == "" || len(m.To) != 1 || address(m.To[0]) != a.inbox || len(m.CC)+len(m.BCC) > 0 || len(m.Text) > 32768 {
+	if email == "" || len(m.To) != 1 || address(m.To[0]) != a.inbox || len(m.CC)+len(m.BCC) > 0 || len(m.Text) > 32768 || len(m.HTML) > 262144 {
 		log.Printf("Ignored e-mail %s: not addressed only to the inbox (To/CC/BCC) or text too long", m.ID)
 		return
 	}
@@ -231,7 +233,7 @@ func (a *App) ingest(m Mail) (err error) {
 			return
 		}
 	}
-	s := strings.ReplaceAll(m.Text, "\r\n", "\n")
+	s := cleanBody(bodyText(m))
 	var cmd, title string
 	if cont != 0 {
 		// Mail clients quote the earlier message, which may mention the markers.
@@ -630,4 +632,36 @@ func (a *App) deliverJob(j map[string]any) {
 		return
 	}
 	a.exec("UPDATE jobs SET attempts=attempts+1, retry=? WHERE id=?", now()+[]int64{60, 300, 1800}[attempt], id)
+}
+
+var (
+	htmlDrop = regexp.MustCompile(`(?is)<(head|style|script)\b[^>]*>.*?</(head|style|script)>`)
+	// Block tags end a line, and so does <br>. The raw line break after a tag
+	// is swallowed so that "<br>\n" is one line break, not two.
+	htmlBreak = regexp.MustCompile(`(?i)(<br\s*/?>|</?(p|div|pre|li|tr|h[1-6]|blockquote)\b[^>]*>)\n?`)
+	htmlTag   = regexp.MustCompile(`(?s)<[^>]*>`)
+)
+
+// bodyText is the plain text of a message. Some mail systems send only HTML
+// (or an empty text part), so then the text is rebuilt from the HTML.
+func bodyText(m Mail) string {
+	if strings.TrimSpace(m.Text) != "" || strings.TrimSpace(m.HTML) == "" {
+		return m.Text
+	}
+	s := htmlDrop.ReplaceAllString(m.HTML, "")
+	s = htmlBreak.ReplaceAllString(s, "\n")
+	return html.UnescapeString(htmlTag.ReplaceAllString(s, ""))
+}
+
+// cleanBody undoes what mail clients do to text: Windows line ends, no-break
+// spaces, typographic quotes and spaces at the end of a line (which would hide
+// a BEGIN ORBITER marker or break a trailing backslash).
+func cleanBody(s string) string {
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u00a0", " ", "\u200b", "", "\ufeff", "",
+		"\u201c", "\"", "\u201d", "\"", "\u2018", "'", "\u2019", "'").Replace(s)
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t")
+	}
+	return strings.Join(lines, "\n")
 }

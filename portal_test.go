@@ -798,3 +798,47 @@ func TestResultsStayInTheConversation(t *testing.T) {
 		t.Fatal("a reply to an unknown conversation created a job")
 	}
 }
+
+// School and corporate mail systems often send HTML, or text with client noise.
+func TestHTMLAndNoisyMail(t *testing.T) {
+	const block = "orbiter -v 2 -define S -set -here \"2,3\" -end\n-print_symbols"
+	htmlBody := "<html><head><style>p{}</style></head><body>Hello<div><pre><font face=\"x\">BEGIN ORBITER\n" +
+		"orbiter -v 2 -define S -set -here &quot;2,3&quot; -end<br>\n-print_symbols\nEND ORBITER</font></pre></div>" +
+		"<div>Disclaimer:&nbsp;<a href=\"https://x.example\">here</a></div></body></html>"
+	cases := map[string]Mail{
+		"html only":     {HTML: htmlBody},
+		"empty text":    {Text: " \n", HTML: htmlBody},
+		"nbsp and tabs": {Text: "BEGIN ORBITER \t\n" + strings.ReplaceAll(block, " -end", " -end") + "  \nEND ORBITER \n"},
+		"smart quotes":  {Text: "BEGIN ORBITER\norbiter -v 2 -define S -set -here “2,3” -end\n-print_symbols\nEND ORBITER\n"},
+		"crlf":          {Text: strings.ReplaceAll("BEGIN ORBITER\n"+block+"\nEND ORBITER\n", "\n", "\r\n")},
+	}
+	for name, m := range cases {
+		a := fixture(t)
+		a.exec("INSERT INTO users(email,state,created) VALUES('me@example.test','approved',?)", now())
+		m.ID, m.From, m.To, m.Subject = "id-"+strings.ReplaceAll(name, " ", "-"), "Me <me@example.test>", []string{a.inbox}, "Test"
+		check(a.ingest(m))
+		j := a.one("SELECT command FROM jobs ORDER BY id DESC LIMIT 1")
+		if j == nil || strings.TrimSpace(j["command"].(string)) != block {
+			t.Errorf("%s: got %v", name, j)
+			continue
+		}
+		if _, err := parsePipeline(j["command"].(string)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The legal footer below the block must never leak into the command.
+	if bodyText(Mail{HTML: htmlBody}) == "" || strings.Contains(cleanBody(bodyText(Mail{HTML: htmlBody})), "<") {
+		t.Error("tags left in converted text")
+	}
+}
+
+func TestFaviconIsServed(t *testing.T) {
+	a := fixture(t)
+	for path, kind := range map[string]string{"/favicon.svg": "image/svg+xml", "/favicon.ico": "image/", "/favicon-32.png": "image/png", "/apple-touch-icon.png": "image/png"} {
+		w := httptest.NewRecorder()
+		a.routes().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), kind) || w.Body.Len() == 0 {
+			t.Errorf("%s: %d %q", path, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+}

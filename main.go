@@ -224,7 +224,7 @@ func (a *App) routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /webhooks/resend", a.receive)
 	m.HandleFunc("/api/", a.apiHandler)
-	for _, f := range []string{"app.js", "style.css", "index.html"} {
+	for _, f := range []string{"app.js", "style.css", "index.html", "favicon.svg", "favicon.ico", "favicon-32.png", "apple-touch-icon.png"} {
 		m.HandleFunc("GET /"+f, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "public/"+f) })
 	}
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "public/index.html") })
