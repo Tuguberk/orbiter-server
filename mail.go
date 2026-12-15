@@ -162,6 +162,7 @@ func (a *App) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := event.Data.ID
+	log.Printf("Webhook: e-mail %s received", id)
 	if !emailID.MatchString(id) {
 		fail(w, 400, "Invalid ID")
 		return
@@ -185,9 +186,11 @@ func (a *App) receive(w http.ResponseWriter, r *http.Request) {
 func (a *App) ingest(m Mail) (err error) {
 	email := address(m.From)
 	if len(m.ReceivedFor) > 0 && (len(m.ReceivedFor) != 1 || address(m.ReceivedFor[0]) != a.inbox) {
+		log.Printf("Ignored e-mail %s: not addressed only to the inbox", m.ID)
 		return
 	}
 	if email == "" || len(m.To) != 1 || address(m.To[0]) != a.inbox || len(m.CC)+len(m.BCC) > 0 || len(m.Text) > 32768 {
+		log.Printf("Ignored e-mail %s: not addressed only to the inbox (To/CC/BCC) or text too long", m.ID)
 		return
 	}
 	// A reply to one of our result e-mails carries its job number in the subject
@@ -197,18 +200,22 @@ func (a *App) ingest(m Mail) (err error) {
 		switch strings.ToLower(k) {
 		case "auto-submitted":
 			if !strings.EqualFold(v, "no") {
+				log.Printf("Ignored e-mail %s: auto-submitted message", m.ID)
 				return
 			}
 		case "in-reply-to", "references":
 			if cont == 0 {
-				return // a reply to some other conversation
+				log.Printf("Ignored e-mail %s: reply to another conversation", m.ID)
+				return
 			}
 		case "list-id":
+			log.Printf("Ignored e-mail %s: mailing list message", m.ID)
 			return
 		}
 	}
 	// Ignore unapproved senders before fetching attachments or creating a job.
 	if a.one("SELECT 1 FROM users WHERE email=? AND state='approved'", email) == nil {
+		log.Printf("Ignored e-mail %s: sender is not an approved member", m.ID)
 		return
 	}
 	s := strings.ReplaceAll(m.Text, "\r\n", "\n")
@@ -217,19 +224,23 @@ func (a *App) ingest(m Mail) (err error) {
 		// Mail clients quote the earlier message, which may mention the markers.
 		var ok bool
 		if cmd, ok = replyBlock(s); !ok {
+			log.Printf("Ignored e-mail %s: no single BEGIN ORBITER / END ORBITER block in the reply", m.ID)
 			return
 		}
 		title = fmt.Sprintf("Continues #%d", cont)
 	} else {
 		if strings.Count(s, "BEGIN ORBITER") != 1 || strings.Count(s, "END ORBITER") != 1 {
+			log.Printf("Ignored e-mail %s: no single BEGIN ORBITER / END ORBITER block", m.ID)
 			return
 		}
 		_, block, ok := strings.Cut("\n"+s, "\nBEGIN ORBITER\n")
 		if !ok {
+			log.Printf("Ignored e-mail %s: no single BEGIN ORBITER / END ORBITER block", m.ID)
 			return
 		}
 		cmd, _, ok = strings.Cut(block+"\n", "\nEND ORBITER\n")
 		if !ok {
+			log.Printf("Ignored e-mail %s: no single BEGIN ORBITER / END ORBITER block", m.ID)
 			return
 		}
 		title = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.Subject), "[Orbiter]"))
