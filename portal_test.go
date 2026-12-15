@@ -732,3 +732,69 @@ func TestDailyQuotaPostponesDelivery(t *testing.T) {
 		t.Fatalf("sent=%v", n)
 	}
 }
+
+// The result goes out as a reply inside the sender's conversation, and the
+// sender's next reply in that conversation continues from it.
+func TestResultsStayInTheConversation(t *testing.T) {
+	a := fixture(t)
+	a.local = false
+	a.exec("INSERT INTO users(email,state,created) VALUES('me@example.test','approved',?)", now())
+	sent := make(chan map[string]any, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		check(json.NewDecoder(r.Body).Decode(&body))
+		sent <- body
+		fmt.Fprint(w, `{"id":"out"}`)
+	}))
+	defer server.Close()
+	a.api, a.key = server.URL, "test"
+
+	first := Mail{ID: "e1", MID: "<m1@mail.example>", From: "Me <me@example.test>", To: []string{a.inbox}, Subject: "My Hamming test",
+		Text: "hi\nBEGIN ORBITER\n" + tables + "\nEND ORBITER\n"}
+	check(a.ingest(first))
+	job := a.one("SELECT id,mid,subj,refs FROM jobs ORDER BY id DESC LIMIT 1")
+	if job["mid"] != "<m1@mail.example>" || job["subj"] != "My Hamming test" || job["refs"] != "<m1@mail.example>" {
+		t.Fatalf("%v", job)
+	}
+	a.exec("UPDATE jobs SET state='succeeded',ended=?,delivery='pending',files=?", now(), encodeInputs([]File{{"out.csv", []byte("1")}}))
+	a.deliverOne()
+	body := <-sent
+	hdr := body["headers"].(map[string]any)
+	if body["subject"] != "Re: My Hamming test" || hdr["In-Reply-To"] != "<m1@mail.example>" || hdr["References"] != "<m1@mail.example>" || hdr["Auto-Submitted"] != "auto-generated" {
+		t.Fatalf("%v", body)
+	}
+
+	// The user answers our mail: their client quotes the thread in References.
+	reply := Mail{ID: "e2", MID: "<m2@mail.example>", From: "me@example.test", To: []string{a.inbox}, Subject: "Re: My Hamming test",
+		Text:    "BEGIN ORBITER\n-v 2 -print_symbols\nEND ORBITER\n\n> old text",
+		Headers: map[string]string{"In-Reply-To": "<ourid@resend.example>", "References": "<m1@mail.example> <ourid@resend.example>"}}
+	check(a.ingest(reply))
+	next := a.one("SELECT id,cont,refs,state FROM jobs ORDER BY id DESC LIMIT 1")
+	if next["cont"] != job["id"] || next["state"] != "queued" || next["refs"] != "<m1@mail.example> <ourid@resend.example> <m2@mail.example>" {
+		t.Fatalf("%v", next)
+	}
+	files := a.jobInputs(next["id"].(int64))
+	if len(files) != 1 || files[0].Name != "out.csv" {
+		t.Fatalf("results of the first job were not carried: %v", files)
+	}
+	// While that job runs, another reply is told to wait and creates no job.
+	again := reply
+	again.ID, again.MID = "e3", "<m3@mail.example>"
+	again.Headers = map[string]string{"In-Reply-To": "<m2@mail.example>", "References": "<m1@mail.example> <ourid@resend.example> <m2@mail.example>"}
+	check(a.ingest(again))
+	if a.one("SELECT count(*) AS n FROM jobs WHERE state='queued'")["n"] != int64(1) {
+		t.Fatal("a second job was queued while the first continuation is waiting")
+	}
+	note := a.one("SELECT note FROM jobs ORDER BY id DESC LIMIT 1")["note"]
+	if !strings.Contains(fmt.Sprint(note), "has not finished yet") {
+		t.Fatal(note)
+	}
+	// Someone else's thread ids lead nowhere.
+	stranger := Mail{ID: "e4", MID: "<x@x>", From: "me@example.test", To: []string{a.inbox}, Subject: "Re: unrelated", Text: "BEGIN ORBITER\n-v 2\nEND ORBITER\n",
+		Headers: map[string]string{"In-Reply-To": "<nobody@else>"}}
+	before := a.one("SELECT count(*) AS n FROM jobs")["n"]
+	check(a.ingest(stranger))
+	if a.one("SELECT count(*) AS n FROM jobs")["n"] != before {
+		t.Fatal("a reply to an unknown conversation created a job")
+	}
+}

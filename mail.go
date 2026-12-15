@@ -26,7 +26,7 @@ type File struct {
 
 func decode(b any) []File {
 	var files []File
-	if raw, ok := b.([]byte); ok {
+	if raw, ok := b.([]byte); ok && len(raw) > 0 {
 		check(json.Unmarshal(raw, &files))
 	}
 	return files
@@ -99,12 +99,16 @@ func (a *App) resend(method, path string, payload any, id string, result any) er
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(result)
 }
-func (a *App) send(to, subject, text string, files []File, id string) error {
+func (a *App) send(to, subject, text string, files []File, id string, extra map[string]string) error {
 	if a.local {
 		log.Printf("Local mail preview %s, %d attachments", subject, len(files))
 		return nil
 	}
-	body := map[string]any{"from": a.from, "to": []string{to}, "subject": subject, "text": text, "headers": map[string]string{"Auto-Submitted": "auto-generated"}}
+	headers := map[string]string{"Auto-Submitted": "auto-generated"}
+	for k, v := range extra {
+		headers[k] = v
+	}
+	body := map[string]any{"from": a.from, "to": []string{to}, "subject": subject, "text": text, "headers": headers}
 	if len(files) > 0 {
 		body["attachments"] = files
 	}
@@ -196,6 +200,7 @@ func (a *App) ingest(m Mail) (err error) {
 	// A reply to one of our result e-mails carries its job number in the subject
 	// ("Re: [Orbiter #12] succeeded") and continues that job's files.
 	cont := continuedJob(m.Subject)
+	var references, inReplyTo string
 	for k, v := range m.Headers {
 		switch strings.ToLower(k) {
 		case "auto-submitted":
@@ -203,11 +208,10 @@ func (a *App) ingest(m Mail) (err error) {
 				log.Printf("Ignored e-mail %s: auto-submitted message", m.ID)
 				return
 			}
-		case "in-reply-to", "references":
-			if cont == 0 {
-				log.Printf("Ignored e-mail %s: reply to another conversation", m.ID)
-				return
-			}
+		case "references":
+			references = v
+		case "in-reply-to":
+			inReplyTo = v
 		case "list-id":
 			log.Printf("Ignored e-mail %s: mailing list message", m.ID)
 			return
@@ -217,6 +221,15 @@ func (a *App) ingest(m Mail) (err error) {
 	if a.one("SELECT 1 FROM users WHERE email=? AND state='approved'", email) == nil {
 		log.Printf("Ignored e-mail %s: sender is not an approved member", m.ID)
 		return
+	}
+	// A reply in a conversation with earlier jobs continues the latest of them.
+	ids := messageIDs(references + " " + inReplyTo)
+	if cont == 0 && len(ids) > 0 {
+		cont = a.threadJob(email, ids)
+		if cont == 0 {
+			log.Printf("Ignored e-mail %s: reply to another conversation", m.ID)
+			return
+		}
 	}
 	s := strings.ReplaceAll(m.Text, "\r\n", "\n")
 	var cmd, title string
@@ -256,8 +269,63 @@ func (a *App) ingest(m Mail) (err error) {
 	if err != nil && !errors.Is(err, errInput) {
 		return err
 	}
-	a.enqueueFull(email, title, cmd, 0, m.ID, hash(email+"|"+mid), files, err, cont)
+	own := messageIDs(m.MID)
+	th := thread{subj: cleanSubject(m.Subject), refs: strings.Join(lastN(append(ids, own...), 20), " ")}
+	if len(own) > 0 {
+		th.mid = own[0]
+	}
+	a.enqueueFull(email, title, cmd, 0, m.ID, hash(email+"|"+mid), files, err, cont, th)
 	return nil
+}
+
+// thread is what is needed to answer inside the sender's conversation.
+type thread struct {
+	mid  string // Message-ID of the incoming message, used to find the job again
+	subj string // its subject without "Re:"
+	refs string // References for the reply: the earlier ones plus mid
+}
+
+var messageID = regexp.MustCompile(`<[^<>\s]{1,300}>`)
+
+func messageIDs(s string) []string {
+	var ids []string
+	seen := map[string]bool{}
+	for _, id := range messageID.FindAllString(s, 80) {
+		if !seen[id] && len(ids) < 40 {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+func lastN(s []string, n int) []string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
+}
+
+var rePrefix = regexp.MustCompile(`(?i)^\s*((re|aw|sv)\s*:\s*)+`)
+
+func cleanSubject(s string) string {
+	s = strings.TrimSpace(rePrefix.ReplaceAllString(strings.NewReplacer("\r", " ", "\n", " ").Replace(s), ""))
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}
+
+// threadJob returns the latest job of this sender that was started by one of the
+// given messages (or 0). Our replies carry the sender's message ids in References,
+// so any later message of the conversation leads back to its jobs.
+func (a *App) threadJob(email string, ids []string) int64 {
+	args := []any{email}
+	marks := make([]string, len(ids))
+	for i, id := range ids {
+		marks[i], args = "?", append(args, id)
+	}
+	n, _ := a.one("SELECT max(id) AS id FROM jobs WHERE email=? AND ws IS NULL AND mid IN ("+strings.Join(marks, ",")+")", args...)["id"].(int64)
+	return n
 }
 
 var jobToken = regexp.MustCompile(`\[Orbiter #([0-9]{1,12})\]`)
@@ -337,12 +405,12 @@ func (a *App) enqueue(email, title, cmd string, parent int64, id, mid string) st
 	return a.enqueueFiles(email, title, cmd, parent, id, mid, nil, nil)
 }
 func (a *App) enqueueFiles(email, title, cmd string, parent int64, id, mid string, files []File, inputErr error) string {
-	return a.enqueueFull(email, title, cmd, parent, id, mid, files, inputErr, 0)
+	return a.enqueueFull(email, title, cmd, parent, id, mid, files, inputErr, 0, thread{})
 }
 
 // enqueueFull queues a job. cont is an earlier job of the same user whose files
 // the new job continues from (an e-mail reply), or 0.
-func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string, files []File, inputErr error, cont int64) string {
+func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string, files []File, inputErr error, cont int64, th thread) string {
 	plan, parseErr := parsePipeline(cmd)
 	tx, e := a.db.Begin()
 	check(e)
@@ -367,6 +435,11 @@ func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string
 		if e != nil {
 			// Same answer for another user's job, an unfinished one and an expired one.
 			contErr = fmt.Sprintf("Job #%d is not available. A reply continues one of your finished jobs for up to 7 days. Send a new message instead.", cont)
+			var running int
+			check(tx.QueryRow("SELECT count(*) FROM jobs WHERE id=? AND email=? AND ws IS NULL AND ended IS NULL", cont, email).Scan(&running))
+			if running > 0 {
+				contErr = fmt.Sprintf("Job #%d has not finished yet. Reply again when its result arrives.", cont)
+			}
 		} else {
 			if e := tx.QueryRow("SELECT data FROM inputs WHERE job=?", cont).Scan(&prevInputs); e != nil && !errors.Is(e, sql.ErrNoRows) {
 				check(e)
@@ -404,11 +477,11 @@ func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string
 	}
 	if msg != "" {
 		if id != "" && count < 12 {
-			_, e = tx.Exec("INSERT INTO jobs(email,title,state,command,created,ended,note,delivery) VALUES(?,?,'failed','',?,?,?,'pending')", email, title, now(), now(), msg)
+			_, e = tx.Exec("INSERT INTO jobs(email,title,state,command,created,ended,note,delivery,subj,refs) VALUES(?,?,'failed','',?,?,?,'pending',?,?)", email, title, now(), now(), msg, th.subj, th.refs)
 			check(e)
 		}
 	} else {
-		res, e := tx.Exec("INSERT INTO jobs(email,title,command,state,created,parent,cont,note) VALUES(?,?,?,'queued',?,NULLIF(?,0),NULLIF(?,0),?)", email, title, cmd, now(), parent, cont, contNote)
+		res, e := tx.Exec("INSERT INTO jobs(email,title,command,state,created,parent,cont,note,mid,subj,refs) VALUES(?,?,?,'queued',?,NULLIF(?,0),NULLIF(?,0),?,NULLIF(?,''),?,?)", email, title, cmd, now(), parent, cont, contNote, th.mid, th.subj, th.refs)
 		check(e)
 		job, e := res.LastInsertId()
 		check(e)
@@ -516,11 +589,21 @@ func (a *App) deliverJob(j map[string]any) {
 	summary := text
 	text, files = a.terminalMail(j, text, files)
 	key := hash(fmt.Sprint(a.inbox, id, j["created"], j["email"]))
-	subject := fmt.Sprintf("[Orbiter #%d] %s", id, j["state"])
-	err := a.send(j["email"].(string), subject, text, files, key)
+	subject, headers := fmt.Sprintf("[Orbiter #%d] %s", id, j["state"]), map[string]string(nil)
+	// Answer inside the sender's conversation: same subject, and headers that
+	// make mail clients put the result under their message.
+	if refs, _ := j["refs"].(string); refs != "" {
+		subj, _ := j["subj"].(string)
+		if subj == "" {
+			subj = "Orbiter computation"
+		}
+		ids := strings.Fields(refs)
+		subject, headers = "Re: "+subj, map[string]string{"In-Reply-To": ids[len(ids)-1], "References": refs}
+	}
+	err := a.send(j["email"].(string), subject, text, files, key, headers)
 	// Retry without attachments only after an explicit payload rejection.
 	if len(files) > 0 && (err == resendStatus(413) || err == resendStatus(422)) {
-		err = a.send(j["email"].(string), subject, summary+"\nThe email provider rejected the attachments. Sign in using the link above to download the full terminal output and results within 7 days.", nil, key+"-link")
+		err = a.send(j["email"].(string), subject, summary+"\nThe email provider rejected the attachments. Sign in using the link above to download the full terminal output and results within 7 days.", nil, key+"-link", headers)
 	}
 	var limit limitError
 	if errors.As(err, &limit) {

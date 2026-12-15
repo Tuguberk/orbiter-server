@@ -121,7 +121,9 @@ BEGIN ORBITER
 END ORBITER
 ```
 
-- The job is identified by the `[Orbiter #N]` token in the subject, which the result e-mails already carry. Keep it when you reply.
+- The result is sent as a reply in your own conversation: the subject is yours with `Re:`, and the `In-Reply-To` and `References` headers put it under your message, so the whole exchange is one thread in your mail app.
+- A reply continues the latest job of that conversation, found through the message ids in its `References` header. A reply to a message that started no job of yours is ignored. The `[Orbiter #N]` token in the subject of older result e-mails still works.
+- If you reply while the previous job is still running, you get a notice to wait for its result.
 - Only your own finished jobs can be continued, for 7 days after they ended (the retention period). Anything else gets one generic "not available" notice.
 - Files carry over, not memory: Orbiter objects defined in an earlier job are gone, so write what you need later to a file. Earlier PDFs are not carried, they are rebuilt from the TeX source. New attachments replace carried files of the same name, and results replace inputs.
 - At most 50 files and 4 MiB are carried. Files that do not fit are listed at the top of the job's output.

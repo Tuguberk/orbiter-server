@@ -296,10 +296,11 @@ function Guide({ data, notify }) {
         </p>
         <h2>4. Continue in the same conversation</h2>
         <p>
-          Every result e-mail has a subject like{" "}
-          <code>[Orbiter #12] succeeded</code>. <b>Reply</b> to it with a new
-          command block and the new job starts with the files of that job: its
-          inputs, its results and anything you attach to the reply.
+          The result arrives as a <b>reply inside your own conversation</b>,
+          with your subject. <b>Reply</b> to it with a new command block and the
+          new job starts with the files of the latest job of that conversation:
+          its inputs, its results and anything you attach to the reply. The
+          whole exchange stays in one thread in your mail app.
         </p>
         <pre>{followUp}</pre>
         <div className="row">
@@ -307,8 +308,9 @@ function Guide({ data, notify }) {
         </div>
         <p>
           This reply reads <code>Hamming_3_2.csv</code>, which the first job
-          wrote, so it needs no repeat of the earlier steps. Keep the{" "}
-          <code>[Orbiter #N]</code> part of the subject.
+          wrote, so it needs no repeat of the earlier steps. Reply to the thread
+          rather than writing a new message, and wait for the previous result
+          before you reply again.
         </p>
         <ul>
           <li>
