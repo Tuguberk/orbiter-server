@@ -1,0 +1,65 @@
+# Orbiter Server behind a Traefik reverse proxy that is already running on the
+# external Docker network "proxy". Adjust DOMAIN and the middleware to your setup.
+# Secrets go in .env (see .env.example), never in this file.
+name: orbiter
+
+services:
+  web:
+    build: .
+    image: orbiter-server:latest
+    restart: unless-stopped
+    command: ["/opt/orbiter/orbiter-server"]
+    env_file: .env
+    environment:
+      LISTEN: 0.0.0.0:8080
+      DATA_DIR: /data
+    volumes: [data:/data]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    networks: [proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-proxy}
+      - traefik.http.routers.orbiter.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.orbiter.entrypoints=websecure
+      - traefik.http.routers.orbiter.tls=true
+      - traefik.http.routers.orbiter.middlewares=${TRAEFIK_MIDDLEWARES:-}
+      - traefik.http.routers.orbiter.service=orbiter
+      - traefik.http.services.orbiter.loadbalancer.server.port=8080
+
+  # Runs the jobs. It needs the Docker socket to start the sandbox containers,
+  # which is root-equivalent on the host (see README, Security model). It gets
+  # no network and none of the web service's secrets.
+  worker:
+    image: orbiter-server:latest
+    restart: unless-stopped
+    command: ["/opt/orbiter/orbiter-server", "worker"]
+    environment:
+      DATA_DIR: /data
+      WORKER_SLOTS: ${WORKER_SLOTS:-1}
+      JOB_MEMORY_MB: ${JOB_MEMORY_MB:-2048}
+      JOB_CPUS: ${JOB_CPUS:-1}
+      TEX_MEMORY_MB: ${TEX_MEMORY_MB:-1024}
+      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-60}
+    volumes:
+      - data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add: ["${DOCKER_GID:-999}"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    mem_limit: 256m
+    depends_on: [web]
+
+volumes:
+  data:
+
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-proxy}

@@ -1,0 +1,10 @@
+.git
+.tools
+node_modules
+var
+output
+docs
+public/app.js
+orbiter-server
+.env
+*.md
