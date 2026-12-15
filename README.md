@@ -1,0 +1,273 @@
+# Orbiter Server
+
+**A self-hosted web portal and email gateway for running [Orbiter](https://github.com/abetten/orbiter) computations in isolated containers.**
+
+Orbiter is a powerful C++ toolkit for combinatorial objects, finite fields, groups and graphs. It is also tedious to compile and awkward to hand to students. Orbiter Server removes that barrier: people send commands by **email** or type them in a **live browser editor**, and get text output, CSV tables and compiled PDF reports back. Nobody installs Orbiter or LaTeX.
+
+<p align="center">
+  <img src="docs/screenshots/sessions.jpg" alt="Live session: command editor, files panel and streaming output" width="900">
+</p>
+
+## Features
+
+- **Live sessions.** A browser workspace with a command editor, a files panel and a streaming terminal. Run a script, watch the output arrive while it runs, stop it, and preview what it produced. Sessions autosave and you can keep several open.
+- **Email interface.** Send a plain-text email and receive the results by reply, including CSV and PDF attachments. Reply to a result to continue from its files. Nothing to install and no account flow beyond being on the approved list.
+- **Multi-step pipelines.** Steps run in order in one directory, so a step can read files an earlier step wrote.
+- **File preview.** CSV (as a table), PDF, images and text open inside the page. Uploaded files and generated results appear side by side.
+- **Isolated execution.** Every job runs in a throw-away Docker container with no network, a memory and CPU limit (2 GiB and 1 CPU by default, configurable), a process limit and a 10-minute timeout. TeX sources are compiled to PDF in a separate container.
+- **Roles.** Admins manage members and see every job. Users see only their own work.
+- **Fair scheduling.** The worker runs one or several jobs at once (configurable) and picks the user who has waited longest. A user never has two jobs running at once, so one person cannot take every slot.
+- **Small footprint.** One Go binary, SQLite, and a small React front end. No message broker, no external database.
+
+## Screenshots
+
+| Jobs | Members |
+|---|---|
+| ![Job dashboard](docs/screenshots/jobs.jpg) | ![Member management](docs/screenshots/members.jpg) |
+| **PDF preview in a session** | **Built-in help and examples** |
+| ![PDF preview](docs/screenshots/session-pdf.jpg) | ![Help panel](docs/screenshots/session-help.jpg) |
+
+<details>
+<summary>Email submission guide</summary>
+
+![Submission guide](docs/screenshots/guide.jpg)
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart LR
+    U[Browser] -->|HTTPS| W[Web process<br/>Go + React]
+    M[Email] -->|Resend webhook| W
+    W <--> DB[(SQLite)]
+    K[Worker process] <--> DB
+    K -->|docker run| O[Orbiter container<br/>no network]
+    K -->|docker run| T[pdfLaTeX container<br/>no network]
+    K -->|reply with results| R[Resend API]
+```
+
+There are two processes that share one SQLite file:
+
+- **`orbiter-server`** serves the portal and API and receives inbound email webhooks. It never touches Docker.
+- **`orbiter-server worker`** is the only process allowed to use Docker. It claims queued jobs, runs them in containers, collects result files, and delivers replies.
+
+Splitting them keeps the internet-facing process unprivileged. The processes do not poll each other every second. When a job is queued the web process pokes the worker through a named pipe (`wake` in the data directory), and when a job finishes the worker pokes the web process (`deliver`) so the result e-mail goes out immediately. An idle system only wakes up about once a minute as a safety net, and the browser refreshes the job list every 30 seconds (every 5 seconds only while a job is queued or running). One worker process is enforced with a file lock. It can run several jobs at once, see [Resource profile](#resource-profile).
+
+## Quick start (local)
+
+You need Go 1.25+, a C compiler with the SQLite development library (3.35+), Make, [Bun](https://bun.sh), curl, and Docker with cgroup v2.
+
+```sh
+make images                    # builds the Orbiter and TeX sandbox images (first time only)
+make all test integration      # builds the front end and server, runs the tests
+make dev                       # web + worker on http://127.0.0.1:8090
+```
+
+Open <http://127.0.0.1:8090> and sign in as **`admin@example.test`** with password **`orbiter-local`**. Local mode sends no real email, binds to `127.0.0.1` only, and keeps its data in `var/preview`. `make samples` fills the dashboard with example jobs. Do not expose a local-mode port to a network.
+
+If the machine is short on RAM, build the images with `make images JOBS=2`.
+
+`make images` downloads the pinned Orbiter source revision from GitHub and compiles it inside Docker. Nothing from the upstream project is vendored in this repository.
+
+## Using it
+
+### Sessions (in the browser)
+
+1. Open **Sessions** and create a session with **+**.
+2. Write Orbiter commands in the editor. Leave out the program name: `-v 2 -define S -set -here "2,3,5,7" -end` is enough.
+3. Press **Run** (<kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd>). Output streams live. **Stop** cancels.
+4. Upload data files in the **Files** panel and refer to them by name.
+5. Files your commands create appear under **Results**. Click one to preview it.
+6. The **?** button opens a panel with usage notes, limits and ready-made examples you can insert.
+
+A line that starts with `orbiter` begins a new step, other lines continue the current one, and `#` starts a comment. Steps share one directory.
+
+```text
+# Export a graph, then select one column of the result
+orbiter -v 2 -define G -graph -Hamming 3 2 -end
+  -with G -do -graph_theoretic_activity -export_csv -end
+orbiter -v 2 -csv_file_select_cols Hamming_3_2.csv _one C0
+```
+
+Session runs are ordinary jobs that are hidden from the Jobs list and have their own quota.
+
+### Email
+
+Send a plain-text message from an approved address to the inbox address. The subject becomes the job name.
+
+```text
+BEGIN ORBITER
+-v 3 -define F -finite_field -q 5 -end
+-with F -do -finite_field_activity -cheat_sheet_GF -end
+END ORBITER
+```
+
+The reply contains the terminal output, CSV files, the TeX source and a compiled PDF. The **Submission guide** page in the portal builds a ready-to-send message for you.
+
+- Start each step with `orbiter`, `orbiter.out` or `$(ORBITER)`, or separate steps with a line containing only `---`. Quote arguments that contain spaces.
+- Attach input files (up to 8, 4 MiB in total, unique names). Use them by name in the commands.
+- A step that exits with a non-zero status stops the sequence and the log is included in the reply.
+- Add `ESTIMATE 3m` before the first command to declare the expected runtime. Estimates above 10 minutes are rejected before a container starts.
+- A simple Makefile recipe such as [`examples/reflections.orb`](examples/reflections.orb) can be pasted in. Plain `NAME=value` definitions are expanded once, targets and comments are skipped, and the `pdflatex` and `open` lines are replaced by automatic PDF compilation. Dependencies, loops and shell commands are not executed.
+
+### Continuing a conversation
+
+Reply to a result e-mail with a new command block to carry on from that job. The new job starts with the earlier job's input files and result files, plus anything you attach to the reply, so it can read what the first one wrote:
+
+```text
+BEGIN ORBITER
+-v 2 -csv_file_select_cols Hamming_3_2.csv _one C0
+END ORBITER
+```
+
+- The job is identified by the `[Orbiter #N]` token in the subject, which the result e-mails already carry. Keep it when you reply.
+- Only your own finished jobs can be continued, for 7 days after they ended (the retention period). Anything else gets one generic "not available" notice.
+- Files carry over, not memory: Orbiter objects defined in an earlier job are gone, so write what you need later to a file. Earlier PDFs are not carried, they are rebuilt from the TeX source. New attachments replace carried files of the same name, and results replace inputs.
+- At most 50 files and 4 MiB are carried. Files that do not fit are listed at the top of the job's output.
+- Quoted text is ignored (lines starting with `>`), and the markers must stand alone on their line, so the quoted earlier message never counts as a second block. If your mail client does not mark quotes, delete the quoted text.
+- A continuation counts towards the usual 10 jobs per 24 hours and shows as "Continues #N" in the portal.
+
+Only the approved address receives results. Mail from unknown, pending, rejected or blocked senders, replies to anything other than an Orbiter result, and messages with CC recipients is discarded without being opened or answered.
+
+## Limits
+
+| | Email | Sessions |
+|---|---|---|
+| Run time (all steps and PDF builds) | 10 min | 10 min |
+| Memory / CPU per job | 2 GiB / 1 vCPU (default) | same, see [Resource profile](#resource-profile) |
+| Network inside the container | none | none |
+| Input files | 8, 4 MiB total | 50, 4 MiB total |
+| Result files | 8, 7 MiB total | 50, 7 MiB total |
+| Quota | 10 requests per 24 h, 2 waiting | 100 runs per 24 h, 1 active, 15 sessions |
+| Live output in the page | n/a | first 256 KiB (full log downloadable) |
+
+Job metadata is kept for 30 days. Commands, logs, inputs and results become inaccessible 7 days after the job finishes and are removed by a cleanup that runs every five minutes.
+
+Programs that are not in the image, such as Magma or GAP, cannot be used.
+
+## Deployment
+
+The reference setup is a Linux server with Docker, any TLS reverse proxy (nginx, Traefik, Caddy, Cloudflare Tunnel...) and [Resend](https://resend.com) for inbound and outbound email. The web and worker processes run under systemd and are not containerised. Only the jobs run in Docker.
+
+### 1. Email and DNS
+
+1. Point an `A` record (and `AAAA` if you have IPv6) for your hostname, for example `orbiter.example.org`, at the server.
+2. In Resend, add the domain, enable sending and receiving, and create the DNS records it displays (MX, SPF, DKIM). Keep MX and verification records DNS-only (not proxied).
+3. Forward the `email.received` event to `https://orbiter.example.org/webhooks/resend`.
+4. Create an API key that can read received mail and send mail, and note the webhook signing secret. Give both to the web service only. The system clock must be accurate for signature checks.
+
+### 2. Configuration
+
+Copy `.env.example` to `/etc/orbiter.env`, root-owned with mode `0600`.
+
+| Variable | Meaning |
+|---|---|
+| `ORIGIN` | Public URL, used in links and for CSRF checks |
+| `LISTEN` | Listen address. Keep it on loopback behind the proxy |
+| `INBOX` | Address that receives submissions |
+| `RESEND_FROM` | Sender used for replies, e.g. `Orbiter <orbiter@orbiter.example.org>` |
+| `CLIENT_IP_HEADER` | Header that carries the client IP when behind a reverse proxy (see Install) |
+| `ADMIN_EMAIL` | The owner account. It cannot be removed, blocked or demoted |
+| `ADMIN_PASSWORD` | Owner password, at least 8 characters. Required in production |
+| `RESEND_API_KEY` | Resend API key |
+| `RESEND_WEBHOOK_SECRET` | Resend webhook signing secret |
+| `DATA_DIR` | Directory holding the SQLite database |
+
+Never set `LOCAL_MAIL` in production: it disables outgoing mail and relaxes cookie security.
+
+### 3. Install
+
+Build on a machine with the target CPU architecture, then copy `orbiter-server` and `public/` to `/opt/orbiter`. Do not copy a macOS binary to Linux.
+
+```sh
+sudo groupadd --system orbiter
+sudo useradd --system --gid orbiter --shell /usr/sbin/nologin orbiter-web
+sudo useradd --system --gid orbiter --shell /usr/sbin/nologin orbiter-worker
+sudo usermod -aG docker orbiter-worker        # the worker is the only account with Docker access
+
+sudo install -d -m 2770 -o orbiter-web -g orbiter /var/lib/orbiter
+sudo touch /var/lib/orbiter/orbiter.db
+sudo chown orbiter-web:orbiter /var/lib/orbiter/orbiter.db
+sudo chmod 0660 /var/lib/orbiter/orbiter.db
+
+sudo install -m 0644 deploy/orbiter-*.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now orbiter-web orbiter-worker
+```
+
+Put a reverse proxy in front of the web process. It must terminate TLS, forward everything to `LISTEN` (default `127.0.0.1:8090`, change the port if it is taken), and pass the real client address in a header. Then set `CLIENT_IP_HEADER` to that header's name (`X-Forwarded-For`, `X-Real-IP` or `CF-Connecting-IP`). Without it all visitors share the proxy's address, and the login rate limit (60 attempts per 10 minutes per address) applies to everyone together. The header is only trusted when the request comes from a loopback or private address, so the proxy must run on the same host or private network. The Resend webhook path `/webhooks/resend` must be reachable from the internet.
+
+Membership in the `docker` group is effectively root on the host. Dedicate the machine to this service, and keep the application directory and images read-only for the service accounts.
+
+**E-mail quota.** Resend's free plan allows 100 e-mails per day, and received mail counts as well as sent mail, so each e-mailed job uses two. When the provider answers that a limit is reached, results are kept and sent after the limit resets (midnight UTC for the daily quota) without using up their retries, and the job shows "Delayed, e-mail limit reached". Session runs send no e-mail. Results can always be downloaded from the portal.
+
+### 4. Resource profile
+
+By default the worker runs one job at a time with 2 GiB and 1 CPU, which suits a dedicated server. On a small or shared test machine, give it smaller limits and let a few jobs run side by side. Copy [`deploy/orbiter-worker.env.example`](deploy/orbiter-worker.env.example) to `/etc/orbiter-worker.env` and restart the worker.
+
+| Variable | Default | Allowed | Meaning |
+|---|---|---|---|
+| `WORKER_SLOTS` | 1 | 1 to 8 | Jobs that may run at the same time |
+| `JOB_MEMORY_MB` | 2048 | 128 to 2048 | Memory limit per Orbiter job |
+| `JOB_CPUS` | 1 | 0.1 to 1 | CPU limit per job |
+| `TEX_MEMORY_MB` | 1024 | 128 to 1024 | Memory limit for a PDF build |
+| `WORKER_POLL_SECONDS` | 60 | 5 to 3600 | Safety-net poll while idle. Jobs normally start at once because the web process wakes the worker |
+
+Peak use is about `WORKER_SLOTS` x the per-job limits, so `3 / 512 / 0.5` needs roughly 1.5 GiB of RAM and 1.5 CPU in the worst case, and usually far less. A job that exceeds its memory limit is killed and the run reports "CPU or memory limit reached" with the limit. Heavy computations run proportionally slower with less CPU, and the 10-minute limit still applies. Invalid values stop the worker at start-up. The portal's help page shows the active limits.
+
+### 5. Operate
+
+- Logs: `journalctl -u orbiter-web -u orbiter-worker`.
+- Restart **both** services after an upgrade. The web process serves the new front end immediately, but the worker keeps running old code until restarted.
+- Backups contain commands, logs, uploaded files and password hashes. Encrypt them and decide on a retention period. For an online SQLite backup use `sqlite3 /var/lib/orbiter/orbiter.db ".backup /safe/dir/orbiter.db"`. Stop both services when restoring.
+- Verify the setup end to end before inviting people: sign in as the owner, add a second account, send a real email, and check the recipient's inbox. A `sent` status only means Resend accepted the message.
+
+## Security model
+
+- Passwords are hashed with PBKDF2-SHA256 (600,000 iterations). Logins are rate limited per address and per IP. Sessions are `HttpOnly`, `SameSite=Lax` cookies, and `Secure` outside local mode.
+- Changing a member's password signs them out everywhere.
+- Containers run as an unprivileged user with no network, memory, CPU and process limits, and a time limit.
+- Files are served with a strict Content-Security-Policy. Only PDFs and common image types may be displayed inline. Everything else, including HTML and SVG, is forced to download.
+- Webhooks are verified against the Resend signature and rejected if the timestamp is more than five minutes off. State-changing API calls must come from the configured origin with a JSON content type.
+- The internet-facing web process has no Docker access. The worker has no listening port and its systemd unit restricts it to Unix sockets (needed for Docker) only.
+
+**Know the trade-off:** the worker account must be in the `docker` group, which is equivalent to root on that host. The containers are tightly restricted, but a container escape or a bug in how the worker handles job output would expose everything else on the machine. Run this on a dedicated server, or give the worker rootless Docker or its own Docker daemon, before opening it to people you do not trust. Registration is by approval only, so for a small invited group the risk is limited.
+
+If you find a vulnerability, please report it privately rather than in a public issue.
+
+## Development
+
+```text
+main.go, api.go       HTTP server, schema, authentication, JSON API
+workspace.go          Sessions: workspaces, uploads, runs, live output
+mail.go, command.go   Inbound email parsing and the Resend client
+inputs.go, pipeline.go  Attachments and multi-step command plans
+worker.go, terminal.go  Job runner, Docker invocation, live transcript
+web/                  React front end (TypeScript), bundled into public/app.js
+sandbox/Dockerfile    Orbiter and pdfLaTeX images
+deploy/               systemd units and worker limits example
+```
+
+```sh
+make test                      # vet and unit tests, no Docker required
+make integration               # real Orbiter and TeX containers, local mail stub
+ALL_FIELDS=1 make integration  # extended test over many finite fields
+make frontend                  # type-check and bundle the front end
+```
+
+After front-end changes run `make frontend`. When iterating on the UI, `bun run build` rebuilds `public/app.js` and a hard reload picks it up.
+
+Tests never send real email.
+
+## Status
+
+This was built as a pilot for teaching and research groups. It has been tested end to end on Linux ARM64 with images built from the pinned Orbiter source. A clean-VPS install with real DNS and email delivery should be validated in your own environment before you rely on it. Known limits: Docker access as described under Security model, no queue priority beyond fair ordering, no self-service password change, and no audit log.
+
+## Acknowledgements
+
+Orbiter is developed by Anton Betten and contributors. Orbiter Server is an independent project and is not affiliated with or endorsed by them. It builds Orbiter from the upstream source at a pinned revision and does not redistribute it.
+
+## License
+
+A license has not been chosen yet. See [LICENSE](LICENSE) once it is added.

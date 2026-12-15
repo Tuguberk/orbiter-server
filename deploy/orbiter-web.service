@@ -1,0 +1,21 @@
+[Unit]
+Description=Orbiter portal and Resend gateway
+After=network-online.target
+
+[Service]
+User=orbiter-web
+Group=orbiter
+WorkingDirectory=/opt/orbiter
+EnvironmentFile=/etc/orbiter.env
+ExecStart=/opt/orbiter/orbiter-server
+Restart=on-failure
+UMask=0007
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orbiter
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+ORTHOGONAL_OP_6_2_POINTS_OFF="6,7,10,13,14,15,16,20,24,28,29,30,\
+31,35,39,43, 44, 45, 46, 48, 49, 50, 52, 53, 54, 56, 57, 58"
+
+Op_6_2_orthogonal_reflections_6_and_4:
+	$(ORBITER) -v 2 \
+		-define Pts -vector \
+			-dense $(ORTHOGONAL_OP_6_2_POINTS_OFF) \
+		-end \
+		-define F -finite_field -q 2 -end \
+		-define O -orthogonal_space 1 6 F -end \
+		-define G4 -linear_group -PGL 4 2 -end \
+		-with O -do -orthogonal_space_activity \
+			-create_orthogonal_reflection_6_and_4 Pts G4 \
+		-end
+
+PGL_4_2_orthogonal_reflections_report:
+	$(ORBITER) -v 2 \
+		-define F -finite_field -q 2 -end \
+		-define G -linear_group -PGL 4 F -end \
+		-define PGL_4_2_elements -vector_ge \
+			-action G \
+			-read_csv O_1_6_2_orthogonal_reflections_4x4.csv Element \
+		-end \
+		-with G -do \
+		-group_theoretic_activity \
+			-vector_ge_print_elements_tex PGL_4_2_elements \
+		-end
+	pdflatex PGL_4_2_elements.tex
+	open PGL_4_2_elements.pdf

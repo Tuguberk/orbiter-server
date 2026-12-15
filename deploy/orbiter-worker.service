@@ -1,0 +1,25 @@
+[Unit]
+Description=Orbiter isolated job worker
+After=docker.service orbiter-web.service
+Requires=docker.service
+
+[Service]
+User=orbiter-worker
+Group=orbiter
+SupplementaryGroups=docker
+WorkingDirectory=/opt/orbiter
+Environment=DATA_DIR=/var/lib/orbiter
+# Optional resource limits (no secrets). See deploy/orbiter-worker.env.example.
+EnvironmentFile=-/etc/orbiter-worker.env
+ExecStart=/opt/orbiter/orbiter-server worker
+Restart=on-failure
+UMask=0007
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orbiter
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

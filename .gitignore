@@ -1,0 +1,10 @@
+.tools/
+node_modules/
+public/app.js
+.env
+var/
+orbiter-server
+.DS_Store
+# private planning documents and generated reports (not for publication)
+PROJE_PLANI.md
+output/

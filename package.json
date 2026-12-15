@@ -1,0 +1,18 @@
+{
+  "name": "orbiter-portal",
+  "private": true,
+  "scripts": {
+    "build": "bun build web/main.tsx --minify --outfile public/app.js --define 'process.env.NODE_ENV=\"production\"'"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "lucide-react": "0.468.0"
+  },
+  "devDependencies": {
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "prettier": "3.5.3",
+    "typescript": "5.8.3"
+  }
+}
