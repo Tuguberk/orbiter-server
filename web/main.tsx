@@ -128,10 +128,10 @@ function Login({ data, refresh }) {
         <Art />
         <div>
           <div className="eyebrow">Computational mathematics</div>
-          <h1>Orbiter by email</h1>
+          <h1>Orbiter Studio</h1>
           <p>
-            Run computations, collect reports and track your jobs from any
-            computer.
+            Write and run Orbiter computations in live sessions or by email,
+            collect reports and track your jobs from any computer.
           </p>
         </div>
       </section>
