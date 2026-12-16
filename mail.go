@@ -83,7 +83,7 @@ func (a *App) resend(method, path string, payload any, id string, result any) er
 	if id != "" {
 		req.Header.Set("Idempotency-Key", id)
 	}
-	client := http.Client{Timeout: 10 * time.Second}
+	client := http.Client{Timeout: 90 * time.Second}
 	resp, e := client.Do(req)
 	if e != nil {
 		return e
@@ -501,7 +501,7 @@ func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string
 	case parseErr != nil:
 		msg = parseErr.Error()
 	case plan.Estimate > jobTimeout:
-		msg = "Not started. Estimated runtime " + plan.Estimate.String() + " exceeds the 10-minute job limit."
+		msg = "Not started. Estimated runtime " + plan.Estimate.String() + " exceeds the " + strconv.Itoa(jobMinutes) + "-minute job limit."
 	}
 	if msg != "" {
 		if id != "" && count < 12 {
@@ -597,12 +597,19 @@ func (a *App) deliverOne() bool {
 func (a *App) deliverJob(j map[string]any) {
 	id := j["id"].(int64)
 	var files []File
+	attached := 0
 	text := fmt.Sprintf("Orbiter job #%d · %s\n%s\n%s\n\n%s/?job=%d", id, j["state"], j["title"], j["note"], a.origin, id)
 	// Preserve Orbiter-specific formats in the dashboard without letting a
 	// restricted email attachment prevent the delivery of the entire result.
 	for _, f := range decode(j["files"]) {
 		switch strings.ToLower(path.Ext(f.Name)) {
 		case ".tex", ".csv", ".pdf", ".txt", ".png", ".jpg", ".jpeg", ".bmp":
+			// E-mail providers cap the message size: larger results stay in the portal.
+			if attached+len(f.Data) > mailBytes {
+				text += "\nDownload in Jobs (too large to attach): " + f.Name
+				continue
+			}
+			attached += len(f.Data)
 			files = append(files, f)
 		default:
 			text += "\nDownload in Jobs: " + f.Name

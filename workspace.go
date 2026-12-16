@@ -206,7 +206,7 @@ func (a *App) startRun(w http.ResponseWriter, in Input, email string, ws map[str
 		fail(w, 400, err.Error())
 		return
 	case plan.Estimate > jobTimeout:
-		fail(w, 400, "Estimated runtime "+plan.Estimate.String()+" exceeds the 10-minute job limit.")
+		fail(w, 400, "Estimated runtime "+plan.Estimate.String()+" exceeds the "+strconv.Itoa(jobMinutes)+"-minute job limit.")
 		return
 	}
 	files := a.workspaceFiles(in.ID)

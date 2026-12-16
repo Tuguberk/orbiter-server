@@ -9,7 +9,10 @@ import (
 )
 
 const (
-	jobTimeout       = 10 * time.Minute
+	jobTimeout       = 30 * time.Minute
+	resultBytes      = 100 << 20 // total size of the result files of one job
+	mailBytes        = 20 << 20  // of which at most this much is attached to the result e-mail
+	jobMinutes       = int(jobTimeout / time.Minute)
 	retentionSeconds = 7 * 24 * 60 * 60
 )
 

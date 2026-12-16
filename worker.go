@@ -102,7 +102,7 @@ func invocationN(steps [][]string, limit int) (string, []string) {
 		}
 		script.WriteByte('\n')
 	}
-	script.WriteString(strings.ReplaceAll(collectScript, "@LIMIT@", strconv.Itoa(limit+1)))
+	script.WriteString(strings.NewReplacer("@LIMIT@", strconv.Itoa(limit+1), "@BYTES@", strconv.Itoa(resultBytes)).Replace(collectScript))
 	return script.String(), args
 }
 
@@ -110,7 +110,7 @@ const collectScript = `
 cd ..
 printf '%s %s\n' "$step" "$status" >exit.txt
 set -- exit.txt
-remaining=7340032
+remaining=@BYTES@
 for f in job/*; do
  test -f "$f" && ! test -L "$f" || continue
  case "$f" in *.cpp|*.o|*.aux|*.log) continue ;; esac
@@ -164,10 +164,10 @@ func container(ctx context.Context, name string, tex bool, input []byte, steps [
 	}
 	mem := strconv.Itoa(memMB) + "m"
 	workMB := min(240, memMB/2)
-	opts := []string{"run", "--rm", "-i", "--name", name, "--pull=never", "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=64", "--cpus=" + limits.cpuFlag(), "--memory=" + mem, "--memory-swap=" + mem, "--ulimit=cpu=600:601", "--ulimit=fsize=16777216:16777216", "--log-driver=none", "--tmpfs=/work:rw,mode=1777,noexec,nosuid,nodev,size=" + strconv.Itoa(workMB) + "m", "--tmpfs=/tmp:rw,mode=1777,noexec,nosuid,nodev,size=16m", "-e", "HOME=/tmp", "-e", "openin_any=p", "-e", "openout_any=p", "-w", "/work", image, "/bin/sh", "-c", script, "run"}
+	opts := []string{"run", "--rm", "-i", "--name", name, "--pull=never", "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=64", "--cpus=" + limits.cpuFlag(), "--memory=" + mem, "--memory-swap=" + mem, "--ulimit=cpu=" + strconv.Itoa(jobMinutes*60) + ":" + strconv.Itoa(jobMinutes*60+1), "--ulimit=fsize=" + strconv.Itoa(resultBytes+8<<20) + ":" + strconv.Itoa(resultBytes+8<<20), "--log-driver=none", "--tmpfs=/work:rw,mode=1777,noexec,nosuid,nodev,size=" + strconv.Itoa(workMB) + "m", "--tmpfs=/tmp:rw,mode=1777,noexec,nosuid,nodev,size=16m", "-e", "HOME=/tmp", "-e", "openin_any=p", "-e", "openout_any=p", "-w", "/work", image, "/bin/sh", "-c", script, "run"}
 	cmd := exec.CommandContext(ctx, "docker", append(opts, args...)...)
 	cmd.Stdin = bytes.NewReader(input)
-	out := &bounded{max: 12 << 20}
+	out := &bounded{max: resultBytes + 4<<20}
 	cmd.Stdout = out
 	cmd.Stderr = terminal
 	cmd.WaitDelay = 2 * time.Second
@@ -220,7 +220,7 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 	defer func() {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			r.State = "timed_out"
-			r.Note = "Job exceeded the shared 10-minute limit."
+			r.Note = fmt.Sprintf("Job exceeded the shared %d-minute limit.", jobMinutes)
 		}
 	}()
 	input, err := inputArchive(inputs)
@@ -254,7 +254,7 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 			continue
 		}
 		if h.Name == "omitted.txt" {
-			r.Note += fmt.Sprintf("Some results exceeded the %d file / 7 MiB limit. ", limit)
+			r.Note += fmt.Sprintf("Some results exceeded the %d file / %d MiB limit. ", limit, resultBytes>>20)
 			continue
 		}
 		filename, ok := strings.CutPrefix(h.Name, "job/")
@@ -262,7 +262,7 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 			r.Note += "Skipped invalid or duplicate filename. "
 			continue
 		}
-		if h.Size > int64(7<<20-size) || len(r.Files) >= limit {
+		if h.Size > int64(resultBytes-size) || len(r.Files) >= limit {
 			r.Note += "Skipped " + h.Name + " (attachment limit). "
 			continue
 		}
@@ -298,8 +298,8 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 		}
 		fmt.Fprintf(terminal, "\n=== pdfLaTeX: %s ===\n", f.Name)
 		pdf, e := container(ctx, name, true, f.Data, nil, 0, terminal)
-		if e != nil || !bytes.HasPrefix(pdf, []byte("%PDF-")) || size+len(pdf) > 7<<20 {
-			r.Note += "PDF unavailable for " + f.Name + ". Check the TeX source or the 7 MiB limit. "
+		if e != nil || !bytes.HasPrefix(pdf, []byte("%PDF-")) || size+len(pdf) > resultBytes {
+			r.Note += "PDF unavailable for " + f.Name + ". Check the TeX source or the " + strconv.Itoa(resultBytes>>20) + " MiB limit. "
 		} else {
 			r.Files = append(r.Files, File{pdfName, pdf})
 			size += len(pdf)
@@ -382,7 +382,7 @@ func (a *App) runOne() bool {
 	case err != nil:
 		done <- Result{State: "failed", Note: err.Error()}
 	case a.one("SELECT id FROM timeouts JOIN jobs ON jobs.id=timeouts.job WHERE email=? AND fingerprint=? AND state='timed_out' AND ended>? LIMIT 1", j["email"], key, now()-retentionSeconds) != nil:
-		done <- Result{State: "failed", Note: "Not started. The same commands and inputs exceeded 10 minutes in the last 7 days. Reduce the workload before retrying."}
+		done <- Result{State: "failed", Note: "Not started. The same commands and inputs exceeded the time limit in the last 7 days. Reduce the workload before retrying."}
 	default:
 		t = &transcript{app: a, job: id}
 		if n, _ := j["note"].(string); n != "" {

@@ -696,7 +696,7 @@ function Help({ engine, limits, onClose, onInsert }) {
     return () => document.removeEventListener("keydown", esc);
   }, []);
   const rows: [string, string][] = [
-    ["Run time", "10 minutes per run, all steps together"],
+    ["Run time", "30 minutes per run, all steps together"],
     [
       "Resources",
       resources(limits) +
@@ -706,7 +706,7 @@ function Help({ engine, limits, onClose, onInsert }) {
           : ""),
     ],
     ["Files in", "up to 50 files, 4 MiB in total"],
-    ["Files out", "up to 50 files, 7 MiB in total"],
+    ["Files out", "up to 50 files, 100 MiB in total"],
     ["Runs", "one at a time per person, 100 per day"],
     ["Live output", "first 256 KB; Full log has everything"],
   ];

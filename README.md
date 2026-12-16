@@ -14,7 +14,7 @@ Orbiter is a powerful C++ toolkit for combinatorial objects, finite fields, grou
 - **Email interface.** Send a plain-text email and receive the results by reply, including CSV and PDF attachments. Reply to a result to continue from its files. Nothing to install and no account flow beyond being on the approved list.
 - **Multi-step pipelines.** Steps run in order in one directory, so a step can read files an earlier step wrote.
 - **File preview.** CSV (as a table), PDF, images and text open inside the page. Uploaded files and generated results appear side by side.
-- **Isolated execution.** Every job runs in a throw-away Docker container with no network, a memory and CPU limit (2 GiB and 1 CPU by default, configurable), a process limit and a 10-minute timeout. TeX sources are compiled to PDF in a separate container.
+- **Isolated execution.** Every job runs in a throw-away Docker container with no network, a memory and CPU limit (2 GiB and 1 CPU by default, configurable), a process limit and a 30-minute timeout. TeX sources are compiled to PDF in a separate container.
 - **Roles.** Admins manage members and see every job. Users see only their own work.
 - **Fair scheduling.** The worker runs one or several jobs at once (configurable) and picks the user who has waited longest. A user never has two jobs running at once, so one person cannot take every slot.
 - **Small footprint.** One Go binary, SQLite, and a small React front end. No message broker, no external database.
@@ -108,7 +108,7 @@ The reply contains the terminal output, CSV files, the TeX source and a compiled
 - Start each step with `orbiter`, `orbiter.out` or `$(ORBITER)`, or separate steps with a line containing only `---`. Quote arguments that contain spaces.
 - Attach input files (up to 8, 4 MiB in total, unique names). Use them by name in the commands.
 - A step that exits with a non-zero status stops the sequence and the log is included in the reply.
-- Add `ESTIMATE 3m` before the first command to declare the expected runtime. Estimates above 10 minutes are rejected before a container starts.
+- Add `ESTIMATE 3m` before the first command to declare the expected runtime. Estimates above 30 minutes are rejected before a container starts.
 - A simple Makefile recipe such as [`examples/reflections.orb`](examples/reflections.orb) can be pasted in. Plain `NAME=value` definitions are expanded once, targets and comments are skipped, and the `pdflatex` and `open` lines are replaced by automatic PDF compilation. Dependencies, loops and shell commands are not executed.
 
 ### Continuing a conversation
@@ -138,13 +138,15 @@ Results go to the approved sender, and everyone else in To or CC of the original
 
 | | Email | Sessions |
 |---|---|---|
-| Run time (all steps and PDF builds) | 10 min | 10 min |
+| Run time (all steps and PDF builds) | 30 min | 30 min |
 | Memory / CPU per job | 2 GiB / 1 vCPU (default) | same, see [Resource profile](#resource-profile) |
 | Network inside the container | none | none |
 | Input files | 8, 4 MiB total | 50, 4 MiB total |
-| Result files | 8, 7 MiB total | 50, 7 MiB total |
+| Result files | 8, 100 MiB total | 50, 100 MiB total |
 | Quota | 10 requests per 24 h, 2 waiting | 100 runs per 24 h, 1 active, 15 sessions |
 | Live output in the page | n/a | first 256 KiB (full log downloadable) |
+
+At most 20 MiB of results are attached to the result e-mail; larger files stay downloadable in the portal ("Download in Jobs").
 
 Job metadata is kept for 30 days. Commands, logs, inputs and results become inaccessible 7 days after the job finishes and are removed by a cleanup that runs every five minutes.
 
@@ -238,7 +240,7 @@ By default the worker runs one job at a time with 2 GiB and 1 CPU, which suits a
 | `TEX_MEMORY_MB` | 1024 | 128 to 1024 | Memory limit for a PDF build |
 | `WORKER_POLL_SECONDS` | 60 | 5 to 3600 | Safety-net poll while idle. Jobs normally start at once because the web process wakes the worker |
 
-Peak use is about `WORKER_SLOTS` x the per-job limits, so `3 / 512 / 0.5` needs roughly 1.5 GiB of RAM and 1.5 CPU in the worst case, and usually far less. A job that exceeds its memory limit is killed and the run reports "CPU or memory limit reached" with the limit. Heavy computations run proportionally slower with less CPU, and the 10-minute limit still applies. Invalid values stop the worker at start-up. The portal's help page shows the active limits.
+Peak use is about `WORKER_SLOTS` x the per-job limits, so `3 / 512 / 0.5` needs roughly 1.5 GiB of RAM and 1.5 CPU in the worst case, and usually far less. A job that exceeds its memory limit is killed and the run reports "CPU or memory limit reached" with the limit. Heavy computations run proportionally slower with less CPU, and the 30-minute limit still applies. Invalid values stop the worker at start-up. The portal's help page shows the active limits.
 
 ### 5. Operate
 

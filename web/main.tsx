@@ -282,9 +282,9 @@ function Guide({ data, notify }) {
           for large logs.
         </p>
         <p>
-          All steps and PDF compilation share a 10-minute limit. If you know the
+          All steps and PDF compilation share a 30-minute limit. If you know the
           runtime, add <code>ESTIMATE 3m</code> before the first command. Jobs
-          estimated above 10 minutes are skipped, as are your identical jobs
+          estimated above 30 minutes are skipped, as are your identical jobs
           that timed out in the past 7 days.
         </p>
         <p>

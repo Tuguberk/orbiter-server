@@ -39,7 +39,7 @@ func TestPlan(t *testing.T) {
 
 func TestDurationPreflight(t *testing.T) {
 	a := fixture(t)
-	if reason := a.enqueue(a.admin, "Long", "ESTIMATE 11m\n"+field, 0, "", ""); !strings.Contains(reason, "10-minute") || a.runOne() {
+	if reason := a.enqueue(a.admin, "Long", "ESTIMATE 31m\n"+field, 0, "", ""); !strings.Contains(reason, "30-minute") || a.runOne() {
 		t.Fatal(reason)
 	}
 	if reason := a.enqueue(a.admin, "Past", field, 0, "", ""); reason != "" {

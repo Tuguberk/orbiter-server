@@ -314,6 +314,8 @@ var inlineTypes = map[string]string{
 func serveFile(w http.ResponseWriter, r *http.Request, name string, data []byte) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
+	// Results can be large: allow slow connections more than the default write timeout.
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	if ct, ok := inlineTypes[strings.ToLower(path.Ext(name))]; ok && r.URL.Query().Get("inline") == "1" {
 		h.Set("Content-Type", ct)
 		h.Set("Content-Disposition", "inline")

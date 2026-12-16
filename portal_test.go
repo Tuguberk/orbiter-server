@@ -875,3 +875,29 @@ func TestEveryoneOnTheMailGetsTheAnswer(t *testing.T) {
 		t.Fatal("mail without the inbox created a job")
 	}
 }
+
+func TestLargeResultsStayInThePortal(t *testing.T) {
+	a := fixture(t)
+	a.local = false
+	a.exec("INSERT INTO users(email,state,created) VALUES('me@example.test','approved',?)", now())
+	sent := make(chan map[string]any, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		check(json.NewDecoder(r.Body).Decode(&body))
+		sent <- body
+		fmt.Fprint(w, `{"id":"out"}`)
+	}))
+	defer server.Close()
+	a.api, a.key = server.URL, "test"
+	check(a.ingest(Mail{ID: "e1", MID: "<m1@mail.example>", From: "me@example.test", To: []string{a.inbox}, Subject: "Big",
+		Text: "BEGIN ORBITER\n" + tables + "\nEND ORBITER\n"}))
+	a.exec("UPDATE jobs SET state='succeeded',ended=?,delivery='pending',files=?", now(),
+		encodeInputs([]File{{"small.csv", []byte("1")}, {"big.csv", make([]byte, mailBytes)}}))
+	a.deliverOne()
+	body := <-sent
+	text := fmt.Sprint(body["text"])
+	attachments, _ := json.Marshal(body["attachments"])
+	if !strings.Contains(string(attachments), "small.csv") || strings.Contains(string(attachments), "big.csv") || !strings.Contains(text, "big.csv") {
+		t.Fatalf("%s\n%s", attachments, text)
+	}
+}
