@@ -132,7 +132,7 @@ END ORBITER
 
 The commands are read from the plain-text part of the message. If a mail system sends only HTML, the text is rebuilt from it. No-break spaces, typographic quotes, Windows line ends and trailing spaces are cleaned up first, so a block pasted through a school or corporate mail system still works.
 
-Only the approved address receives results. Mail from unknown, pending, rejected or blocked senders, replies to anything other than an Orbiter result, and messages with CC recipients is discarded without being opened or answered.
+Only the approved address receives results. Mail from unknown, pending, rejected or blocked senders, replies to anything other than an Orbiter result, and messages that list another address in To is discarded without being opened or answered. CC recipients are allowed, but results go only to the sender.
 
 ## Limits
 

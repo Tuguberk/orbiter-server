@@ -195,8 +195,8 @@ func (a *App) ingest(m Mail) (err error) {
 		log.Printf("Ignored e-mail %s: not addressed only to the inbox", m.ID)
 		return
 	}
-	if email == "" || len(m.To) != 1 || address(m.To[0]) != a.inbox || len(m.CC)+len(m.BCC) > 0 || len(m.Text) > 32768 || len(m.HTML) > 262144 {
-		log.Printf("Ignored e-mail %s: not addressed only to the inbox (To/CC/BCC) or text too long", m.ID)
+	if email == "" || len(m.To) != 1 || address(m.To[0]) != a.inbox || len(m.Text) > 32768 || len(m.HTML) > 262144 {
+		log.Printf("Ignored e-mail %s: inbox is not the only To recipient, or text too long", m.ID)
 		return
 	}
 	// A reply to one of our result e-mails carries its job number in the subject
