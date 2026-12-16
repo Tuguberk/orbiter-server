@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.tools/go/bin:$(PATH)
 GOFLAGS ?= -tags libsqlite3
-VERSION := 2bf9bdaad3b8721fcc63bc3bf50a0970e389a91e
+VERSION := 968c588c24be6934bdc786dc767f0d4e0ff9ed03
 JOBS ?= 4
 
 .PHONY: all frontend test integration images dev samples run worker check-images

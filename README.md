@@ -212,7 +212,7 @@ If the server already runs a Traefik reverse proxy on an external Docker network
 
 ```sh
 # 1. Sandbox images. The Orbiter build is heavy: on a shared server limit it with a dedicated builder.
-mkdir -p .build/images && curl -L https://codeload.github.com/abetten/orbiter/tar.gz/2bf9bdaad3b8721fcc63bc3bf50a0970e389a91e -o .build/images/source.tar.gz
+mkdir -p .build/images && curl -L https://codeload.github.com/abetten/orbiter/tar.gz/968c588c24be6934bdc786dc767f0d4e0ff9ed03 -o .build/images/source.tar.gz
 docker buildx create --name orbiter-build --driver docker-container --driver-opt memory=3g --driver-opt cpuset-cpus=0-1
 docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target orbiter --build-arg JOBS=2 -t orbiter-engine:pilot .build/images
 docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target latex -t orbiter-tex:pilot .build/images
