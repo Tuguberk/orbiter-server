@@ -842,3 +842,36 @@ func TestFaviconIsServed(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryoneOnTheMailGetsTheAnswer(t *testing.T) {
+	a := fixture(t)
+	a.local = false
+	a.exec("INSERT INTO users(email,state,created) VALUES('me@example.test','approved',?)", now())
+	sent := make(chan map[string]any, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		check(json.NewDecoder(r.Body).Decode(&body))
+		sent <- body
+		fmt.Fprint(w, `{"id":"out"}`)
+	}))
+	defer server.Close()
+	a.api, a.key = server.URL, "test"
+	// The inbox in CC, a second address in To, a duplicate and the sender again.
+	m := Mail{ID: "e1", MID: "<m1@mail.example>", From: "Me <me@example.test>", To: []string{"Boss <boss@example.test>", "me@example.test"},
+		CC: []string{a.inbox, "Colleague <colleague@example.test>", "boss@example.test"}, Subject: "Shared",
+		Text: "BEGIN ORBITER\n" + tables + "\nEND ORBITER\n"}
+	check(a.ingest(m))
+	a.exec("UPDATE jobs SET state='succeeded',ended=?,delivery='pending'", now())
+	a.deliverOne()
+	body := <-sent
+	if fmt.Sprint(body["to"]) != "[me@example.test]" || fmt.Sprint(body["cc"]) != "[boss@example.test colleague@example.test]" {
+		t.Fatalf("%v", body)
+	}
+	// A message that does not include the inbox at all is still ignored.
+	n := a.one("SELECT count(*) AS n FROM jobs")["n"]
+	m.ID, m.MID, m.To, m.CC = "e2", "<m2@mail.example>", []string{"boss@example.test"}, nil
+	check(a.ingest(m))
+	if a.one("SELECT count(*) AS n FROM jobs")["n"] != n {
+		t.Fatal("mail without the inbox created a job")
+	}
+}

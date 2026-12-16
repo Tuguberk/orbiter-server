@@ -101,7 +101,7 @@ func (a *App) resend(method, path string, payload any, id string, result any) er
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(result)
 }
-func (a *App) send(to, subject, text string, files []File, id string, extra map[string]string) error {
+func (a *App) send(to string, cc []string, subject, text string, files []File, id string, extra map[string]string) error {
 	if a.local {
 		log.Printf("Local mail preview %s, %d attachments", subject, len(files))
 		return nil
@@ -111,6 +111,9 @@ func (a *App) send(to, subject, text string, files []File, id string, extra map[
 		headers[k] = v
 	}
 	body := map[string]any{"from": a.from, "to": []string{to}, "subject": subject, "text": text, "headers": headers}
+	if len(cc) > 0 {
+		body["cc"] = cc
+	}
 	if len(files) > 0 {
 		body["attachments"] = files
 	}
@@ -191,12 +194,11 @@ func (a *App) receive(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) ingest(m Mail) (err error) {
 	email := address(m.From)
-	if len(m.ReceivedFor) > 0 && (len(m.ReceivedFor) != 1 || address(m.ReceivedFor[0]) != a.inbox) {
-		log.Printf("Ignored e-mail %s: not addressed only to the inbox", m.ID)
-		return
-	}
-	if email == "" || len(m.To) != 1 || address(m.To[0]) != a.inbox || len(m.Text) > 32768 || len(m.HTML) > 262144 {
-		log.Printf("Ignored e-mail %s: inbox is not the only To recipient, or text too long", m.ID)
+	// The inbox may be one of several recipients (To or CC); everyone else on
+	// the message is copied on the answer.
+	cc, addressed := a.coRecipients(m, email)
+	if email == "" || !addressed || len(m.To)+len(m.CC) > 20 || len(m.Text) > 32768 || len(m.HTML) > 262144 {
+		log.Printf("Ignored e-mail %s: not addressed to the inbox, too many recipients, or text too long", m.ID)
 		return
 	}
 	// A reply to one of our result e-mails carries its job number in the subject
@@ -272,7 +274,7 @@ func (a *App) ingest(m Mail) (err error) {
 		return err
 	}
 	own := messageIDs(m.MID)
-	th := thread{subj: cleanSubject(m.Subject), refs: strings.Join(lastN(append(ids, own...), 20), " ")}
+	th := thread{cc: strings.Join(cc, " "), subj: cleanSubject(m.Subject), refs: strings.Join(lastN(append(ids, own...), 20), " ")}
 	if len(own) > 0 {
 		th.mid = own[0]
 	}
@@ -282,9 +284,33 @@ func (a *App) ingest(m Mail) (err error) {
 
 // thread is what is needed to answer inside the sender's conversation.
 type thread struct {
+	cc   string // other recipients of the incoming message, copied on the answer
 	mid  string // Message-ID of the incoming message, used to find the job again
 	subj string // its subject without "Re:"
 	refs string // References for the reply: the earlier ones plus mid
+}
+
+// coRecipients returns the other people on a message (To and CC, without the
+// sender and the inbox) and whether the inbox is among its recipients.
+func (a *App) coRecipients(m Mail, sender string) (cc []string, addressed bool) {
+	seen := map[string]bool{sender: true, a.inbox: true, address(a.from): true}
+	for _, list := range [][]string{m.To, m.CC} {
+		for _, v := range list {
+			switch x := address(v); {
+			case x == a.inbox:
+				addressed = true
+			case x != "" && !seen[x] && len(cc) < 10:
+				seen[x] = true
+				cc = append(cc, x)
+			}
+		}
+	}
+	for _, v := range m.ReceivedFor {
+		if address(v) == a.inbox {
+			addressed = true // for example a blind copy
+		}
+	}
+	return
 }
 
 var messageID = regexp.MustCompile(`<[^<>\s]{1,300}>`)
@@ -479,11 +505,11 @@ func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string
 	}
 	if msg != "" {
 		if id != "" && count < 12 {
-			_, e = tx.Exec("INSERT INTO jobs(email,title,state,command,created,ended,note,delivery,subj,refs) VALUES(?,?,'failed','',?,?,?,'pending',?,?)", email, title, now(), now(), msg, th.subj, th.refs)
+			_, e = tx.Exec("INSERT INTO jobs(email,title,state,command,created,ended,note,delivery,subj,refs,cc) VALUES(?,?,'failed','',?,?,?,'pending',?,?,?)", email, title, now(), now(), msg, th.subj, th.refs, th.cc)
 			check(e)
 		}
 	} else {
-		res, e := tx.Exec("INSERT INTO jobs(email,title,command,state,created,parent,cont,note,mid,subj,refs) VALUES(?,?,?,'queued',?,NULLIF(?,0),NULLIF(?,0),?,NULLIF(?,''),?,?)", email, title, cmd, now(), parent, cont, contNote, th.mid, th.subj, th.refs)
+		res, e := tx.Exec("INSERT INTO jobs(email,title,command,state,created,parent,cont,note,mid,subj,refs,cc) VALUES(?,?,?,'queued',?,NULLIF(?,0),NULLIF(?,0),?,NULLIF(?,''),?,?,?)", email, title, cmd, now(), parent, cont, contNote, th.mid, th.subj, th.refs, th.cc)
 		check(e)
 		job, e := res.LastInsertId()
 		check(e)
@@ -602,10 +628,14 @@ func (a *App) deliverJob(j map[string]any) {
 		ids := strings.Fields(refs)
 		subject, headers = "Re: "+subj, map[string]string{"In-Reply-To": ids[len(ids)-1], "References": refs}
 	}
-	err := a.send(j["email"].(string), subject, text, files, key, headers)
+	cc := strings.Fields(fmt.Sprint(j["cc"]))
+	if j["cc"] == nil {
+		cc = nil
+	}
+	err := a.send(j["email"].(string), cc, subject, text, files, key, headers)
 	// Retry without attachments only after an explicit payload rejection.
 	if len(files) > 0 && (err == resendStatus(413) || err == resendStatus(422)) {
-		err = a.send(j["email"].(string), subject, summary+"\nThe email provider rejected the attachments. Sign in using the link above to download the full terminal output and results within 7 days.", nil, key+"-link", headers)
+		err = a.send(j["email"].(string), cc, subject, summary+"\nThe email provider rejected the attachments. Sign in using the link above to download the full terminal output and results within 7 days.", nil, key+"-link", headers)
 	}
 	var limit limitError
 	if errors.As(err, &limit) {

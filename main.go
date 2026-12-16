@@ -126,7 +126,7 @@ func (a *App) open(path string) {
 		_, err = tx.Exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
 		check(err)
 	}
-	for _, m := range [][2]string{{"jobs", "ws INTEGER"}, {"jobs", "cont INTEGER"}, {"jobs", "mid TEXT"}, {"jobs", "subj TEXT"}, {"jobs", "refs TEXT"}, {"settings", "worker_seen INTEGER NOT NULL DEFAULT 0"}, {"settings", "worker_limits TEXT NOT NULL DEFAULT ''"}} {
+	for _, m := range [][2]string{{"jobs", "ws INTEGER"}, {"jobs", "cont INTEGER"}, {"jobs", "mid TEXT"}, {"jobs", "subj TEXT"}, {"jobs", "refs TEXT"}, {"jobs", "cc TEXT"}, {"settings", "worker_seen INTEGER NOT NULL DEFAULT 0"}, {"settings", "worker_limits TEXT NOT NULL DEFAULT ''"}} {
 		var has bool
 		col := strings.Fields(m[1])[0]
 		check(tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('"+m[0]+"') WHERE name=?)", col).Scan(&has))
