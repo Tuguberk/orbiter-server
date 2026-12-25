@@ -1,0 +1,4 @@
+build/
+orbiter-magma-client
+orbiter-magma-client-sanitized
+__pycache__/

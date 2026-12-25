@@ -1,0 +1,5 @@
+G := Sym(4);
+C := ConjugacyClasses(G);
+SetOutputFile("");
+printf "%o", #C; printf "\n";
+UnsetOutputFile();

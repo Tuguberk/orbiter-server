@@ -1,0 +1,6 @@
+G := Sym(4);
+C := ConjugacyClasses(G);
+SetOutputFile("a.txt");
+$1;
+printf "%o", #C; printf "\n";
+UnsetOutputFile();

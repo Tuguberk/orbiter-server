@@ -1,0 +1,45 @@
+G := PermutationGroup< 5 | 
+(4, 5), 
+(3, 4, 5), 
+(2, 3)(4, 5), 
+(1, 2)(4, 5)>;
+Subgroups:=ElementaryAbelianSubgroups(G: OrderEqual:=4);
+Indicator:=[true: i in [1..#Subgroups]];
+if #Subgroups ge 1 then
+for i in [1..# Subgroups] do
+H:= Subgroups[i]`subgroup;
+f:=NumberingMap(H);
+g:=Inverse(f);
+for j in [1..Order(H)] do
+if Order(Centralizer(G, G!g(j))) eq 368640 then
+Indicator[i]:=false;
+end if;
+end for;
+end for;
+end if;
+SetOutputFile("PGGL_2_4_find_subgroup_of_order_4_subgroup.txt");
+S:= [j: j in [1..#Subgroups]|Indicator[j]];
+#S;
+for i in S do
+gens:=FewGenerators(Subgroups[i]`subgroup);
+#gens;
+for g in gens do
+for k in [1..Degree(G)] do
+    printf "%o", k^g; printf " ";
+  end for; 
+printf "\n";
+end for;
+end for;
+for i in S do
+N:=Normalizer(G,Subgroups[i]`subgroup);
+gens:=FewGenerators(N);
+#N;
+#gens;
+for g in gens do
+for k in [1..Degree(G)] do
+	printf "%o", k^g; printf " ";
+  end for; 
+  printf "\n";
+end for;
+end for;
+UnsetOutputFile();

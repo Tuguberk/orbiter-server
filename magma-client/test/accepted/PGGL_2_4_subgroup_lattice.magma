@@ -1,0 +1,23 @@
+G := PermutationGroup< 5 | 
+(4, 5), 
+(3, 4, 5), 
+(2, 4)(3, 5), 
+(1, 2)(4, 5)>;
+C := SubgroupClasses(G);
+SetOutputFile("PGGL_2_4_subgroup_lattice_out.txt");
+printf "%o", #C; printf "\n";
+for h := 1 to #C do
+  printf "%o", h; printf " ";
+  printf "%o", C[h]`order; printf " ";
+  printf "%o", C[h]`length; printf " ";
+  printf "%o", #Generators(C[h]`subgroup); printf " \n";
+  for g in Generators(C[h]`subgroup) do 
+    for i := 1 to 5 do
+      printf "%o", i^g; printf " ";
+    end for; 
+    printf "\n";
+  end for; 
+end for;
+printf "%o", -1; printf " ";
+printf "\n";
+UnsetOutputFile();
