@@ -1,4 +1,5 @@
 import { examples } from "./examples";
+import { FileLink } from "./buttons";
 import { resources } from "./limits";
 import React, {
   useState,
@@ -910,10 +911,18 @@ function Help({ engine, limits, onClose, onInsert }) {
           ))}
         </dl>
         <h2>Examples</h2>
-        {Object.entries(examples).map(([key, ex]) => (
-          <section className="example" key={key}>
+        {examples.map((ex) => (
+          <section className="example" key={ex.name}>
             <b>{ex.title}</b>
-            <p>{ex.sessionNote || ex.description}</p>
+            <p>
+              {ex.description}
+              {ex.file && (
+                <>
+                  {" "}
+                  Upload <b>{ex.file.name}</b> in the Files panel first.
+                </>
+              )}
+            </p>
             <pre>{ex.command}</pre>
             <div className="row">
               <button
@@ -933,14 +942,15 @@ function Help({ engine, limits, onClose, onInsert }) {
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(ex.command);
-                    setCopied(key);
+                    setCopied(ex.name);
                     setTimeout(() => setCopied(""), 1500);
                   } catch {}
                 }}
               >
                 <Copy />
-                {copied === key ? "Copied" : "Copy"}
+                {copied === ex.name ? "Copied" : "Copy"}
               </button>
+              {ex.file && <FileLink file={ex.file} />}
             </div>
           </section>
         ))}

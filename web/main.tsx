@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import Sessions from "./sessions";
-import { examples } from "./examples";
-import { resources } from "./limits";
+import Guide from "./guide";
+import { CopyButton } from "./buttons";
 import {
   Orbit,
   Activity,
@@ -11,13 +11,11 @@ import {
   Users,
   BookOpen,
   LogOut,
-  Copy,
   Search,
   Pause,
   Play,
   Mail,
   ArrowRight,
-  ArrowUpRight,
   ChevronRight,
   RefreshCw,
   Download,
@@ -193,168 +191,6 @@ function Pill({ state }) {
       <i />
       {label(state)}
     </span>
-  );
-}
-function CopyButton({ text, notify, title = "Copy" }) {
-  return (
-    <button
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          notify("Copied to clipboard");
-        } catch {
-          notify("Clipboard unavailable. Select the text manually.");
-        }
-      }}
-    >
-      <Copy />
-      {title}
-    </button>
-  );
-}
-function Guide({ data, notify }) {
-  const [mode, setMode] = useState("Pipeline");
-  const { command, title, description } = examples[mode];
-  const body = "BEGIN ORBITER\n" + command + "\nEND ORBITER";
-  const labels =
-    'BEGIN ORBITER\nPRIMES="2,3,5,7,11,13"\norbiter -v 2 -define S -set -here $(PRIMES) -end -print_symbols\nEND ORBITER';
-  const make = "BEGIN ORBITER\nMAKE Hamming_3_2\nEND ORBITER";
-  const followUp =
-    "BEGIN ORBITER\n-v 2 -csv_file_select_cols Hamming_3_2.csv _one C0\nEND ORBITER";
-  return (
-    <>
-      <h1>Submission guide</h1>
-      <p>
-        Send one or more Orbiter commands from <b>{data.email}</b>. Commands run
-        in order in the same directory. Each step can read files from earlier
-        steps.
-      </p>
-      <section className="card guide">
-        <h2>1. Start with an example or use your own command</h2>
-        <div className="row">
-          {Object.keys(examples).map((m) => (
-            <button
-              className={mode === m ? "active" : ""}
-              key={m}
-              onClick={() => setMode(m)}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-        <p>{description}</p>
-        <h2>2. Send as plain text</h2>
-        <div className="row">
-          <b>To</b>
-          <span>{data.inbox}</span>
-          <CopyButton text={data.inbox} notify={notify} />
-        </div>
-        <p>
-          <b>Subject (optional)</b> &nbsp; {title}
-        </p>
-        <p>
-          Use the subject to name your job or leave it blank for an automatic
-          title.
-        </p>
-        <pre>{body}</pre>
-        <p>
-          Start each command on a new line with <code>orbiter</code> or{" "}
-          <code>orbiter.out</code>. You can also put <code>---</code> on a line
-          between commands. Quote arguments containing spaces. The first failed
-          command stops the sequence.
-        </p>
-        <div className="row">
-          <a
-            className="button primary"
-            href={
-              "mailto:" +
-              data.inbox +
-              "?subject=" +
-              encodeURIComponent(title) +
-              "&body=" +
-              encodeURIComponent(body)
-            }
-          >
-            Open email app <ArrowUpRight />
-          </a>
-          <CopyButton text={body} notify={notify} title="Copy message" />
-        </div>
-        <h2>3. Use labels and makefiles</h2>
-        <p>
-          <b>Labels</b> give a long text a name. Define it on a line of its own
-          and write <code>$(NAME)</code> wherever you need it.
-        </p>
-        <pre>{labels}</pre>
-        <p>
-          <b>Makefiles</b> run by target. Attach your makefile to the email and
-          write <code>MAKE</code> with the name of the target. The file can be
-          called <code>makefile</code>, <code>Makefile</code> or{" "}
-          <code>GNUmakefile</code>, or end in <code>.mk</code> or{" "}
-          <code>.makefile</code>. If you attach several, name the file:{" "}
-          <code>MAKE -f graphs.mk Hamming_3_2</code>.
-        </p>
-        <pre>{make}</pre>
-        <h2>4. Track results in Jobs</h2>
-        <p>
-          Download results and the full terminal log for 7 days after
-          completion. If a command fails, the email includes the log or a link
-          for large logs.
-        </p>
-        <p>
-          All steps and PDF compilation share a 30-minute limit. If you know the
-          runtime, add <code>ESTIMATE 3m</code> before the first command. Jobs
-          estimated above 30 minutes are skipped, as are your identical jobs
-          that timed out in the past 7 days.
-        </p>
-        <p>
-          Attach up to 8 files (4 MiB total). Orbiter runs offline with{" "}
-          {resources(data.limits)}. You can paste recipes that use{" "}
-          <code>$(ORBITER)</code> and labels. Shell commands do not run: a
-          target that uses one, such as <code>cp</code>, is refused. Each user
-          can have 2 jobs waiting and submit 10 per 24 hours.
-        </p>
-        <h2>5. Continue in the same conversation</h2>
-        <p>
-          The result arrives as a <b>reply inside your own conversation</b>,
-          with your subject. <b>Reply</b> to it with a new command block and the
-          new job starts with the files of the latest job of that conversation:
-          its inputs, its results and anything you attach to the reply. The
-          whole exchange stays in one thread in your mail app.
-        </p>
-        <pre>{followUp}</pre>
-        <div className="row">
-          <CopyButton text={followUp} notify={notify} title="Copy reply" />
-        </div>
-        <p>
-          This reply reads <code>Hamming_3_2.csv</code>, which the first job
-          wrote, so it needs no repeat of the earlier steps. Reply to the thread
-          rather than writing a new message, and wait for the previous result
-          before you reply again.
-        </p>
-        <ul>
-          <li>
-            Only your own finished jobs can be continued, for 7 days after they
-            ended.
-          </li>
-          <li>
-            <b>Files carry over, not memory.</b> Objects defined earlier, such
-            as <code>-define G ...</code>, are gone. Write what you need later
-            to a file.
-          </li>
-          <li>
-            Up to 50 files and 4 MiB carry over. Earlier PDFs are rebuilt from
-            the TeX source. Files that do not fit are listed at the top of the
-            output.
-          </li>
-          <li>
-            Write above the quoted text. Quoted lines starting with{" "}
-            <code>&gt;</code> are ignored. If your mail app does not mark
-            quotes, delete the quoted text.
-          </li>
-          <li>A continuation counts towards your 10 jobs per 24 hours.</li>
-        </ul>
-      </section>
-    </>
   );
 }
 function Members({ data, act }) {
@@ -1199,7 +1035,7 @@ function App() {
             </p>
           )}
           {tab === "Guide" ? (
-            <Guide {...{ data, notify }} />
+            <Guide {...{ data, api, notify }} />
           ) : tab === "Sessions" ? (
             <Sessions
               api={api}

@@ -105,7 +105,7 @@ BEGIN ORBITER
 END ORBITER
 ```
 
-The reply contains the terminal output, CSV files, the TeX source and a compiled PDF. The **Submission guide** page in the portal builds a ready-to-send message for you.
+The reply contains the terminal output, CSV files, the TeX source and a compiled PDF. The **Submission guide** page in the portal explains every feature and has examples that you can send, copy or open in a session.
 
 - Start each step with `orbiter`, `orbiter.out` or `$(ORBITER)`, or separate steps with a line containing only `---`. Quote arguments that contain spaces.
 - Attach input files (up to 8, 4 MiB in total, unique names). Use them by name in the commands.
@@ -180,7 +180,7 @@ Results go to the approved sender, and everyone else in To or CC of the original
 | Network inside the container | none | none |
 | Input files | 8, 4 MiB total | 50, 4 MiB total |
 | Text of a job | 256 KiB | 256 KiB |
-| Result files | 8, 100 MiB total | 50, 100 MiB total |
+| Result files | 50, 100 MiB total | 50, 100 MiB total |
 | Quota | 10 requests per 24 h, 2 waiting | 100 runs per 24 h, 1 active, 15 sessions |
 | Live output in the page | n/a | first 256 KiB (full log downloadable) |
 
