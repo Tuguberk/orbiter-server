@@ -27,6 +27,7 @@ type App struct {
 	ipHeader                                                string       // header with the real client IP, set by a trusted reverse proxy
 	dir                                                     string       // data directory; empty in tests
 	workWake, deliverWake                                   *waker
+	magmaWake, magmaAnswer                                  *waker // see magma.go
 }
 
 func env(name, def string) string {
@@ -109,6 +110,7 @@ func (a *App) open(path string) {
  CREATE INDEX IF NOT EXISTS workspaces_owner ON workspaces(email,updated);
  CREATE TABLE IF NOT EXISTS workspace_files(ws INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,name TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(ws,name));
  INSERT OR IGNORE INTO settings(id,paused) VALUES (1,0);`)
+	a.exec(magmaSchema)
 	// Both processes may start together. _txlock=immediate serializes the
 	// schema check and migration on databases from the original pilot.
 	tx, err := db.Begin()
@@ -210,6 +212,7 @@ func main() {
 	if err := listen(dir, "deliver", a.deliverWake.notify); err != nil {
 		log.Printf("Delivery pipe unavailable, falling back to polling: %v", err)
 	}
+	a.startMagmaWeb()
 	go a.deliver()
 	log.Println("Orbiter portal", a.origin)
 	s := http.Server{Addr: addr, Handler: a.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
@@ -224,6 +227,7 @@ func (a *App) routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /webhooks/resend", a.receive)
 	m.HandleFunc("/api/", a.apiHandler)
+	a.magmaRoutes(m)
 	for _, f := range []string{"app.js", "style.css", "index.html", "favicon.svg", "favicon.ico", "favicon-32.png", "apple-touch-icon.png"} {
 		m.HandleFunc("GET /"+f, func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "public/"+f) })
 	}
@@ -240,6 +244,8 @@ func (a *App) routes() http.Handler {
 		limit := int64(256 << 10)
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			limit = 8 << 20 // session uploads carry up to 4 MiB of base64 data
+		} else if strings.HasPrefix(r.URL.Path, "/magma/") {
+			limit = magmaAnswerBytes
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		m.ServeHTTP(w, r)

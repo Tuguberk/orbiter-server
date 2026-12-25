@@ -28,6 +28,7 @@ import {
   KeyRound,
   Trash2,
   SquareTerminal,
+  Plus,
   PanelLeftClose,
   PanelLeftOpen,
   User as UserIcon,
@@ -215,6 +216,9 @@ function Guide({ data, notify }) {
   const [mode, setMode] = useState("Pipeline");
   const { command, title, description } = examples[mode];
   const body = "BEGIN ORBITER\n" + command + "\nEND ORBITER";
+  const labels =
+    'BEGIN ORBITER\nPRIMES="2,3,5,7,11,13"\norbiter -v 2 -define S -set -here $(PRIMES) -end -print_symbols\nEND ORBITER';
+  const make = "BEGIN ORBITER\nMAKE Hamming_3_2\nEND ORBITER";
   const followUp =
     "BEGIN ORBITER\n-v 2 -csv_file_select_cols Hamming_3_2.csv _one C0\nEND ORBITER";
   return (
@@ -275,7 +279,22 @@ function Guide({ data, notify }) {
           </a>
           <CopyButton text={body} notify={notify} title="Copy message" />
         </div>
-        <h2>3. Track results in Jobs</h2>
+        <h2>3. Use labels and makefiles</h2>
+        <p>
+          <b>Labels</b> give a long text a name. Define it on a line of its own
+          and write <code>$(NAME)</code> wherever you need it.
+        </p>
+        <pre>{labels}</pre>
+        <p>
+          <b>Makefiles</b> run by target. Attach your makefile to the email and
+          write <code>MAKE</code> with the name of the target. The file can be
+          called <code>makefile</code>, <code>Makefile</code> or{" "}
+          <code>GNUmakefile</code>, or end in <code>.mk</code> or{" "}
+          <code>.makefile</code>. If you attach several, name the file:{" "}
+          <code>MAKE -f graphs.mk Hamming_3_2</code>.
+        </p>
+        <pre>{make}</pre>
+        <h2>4. Track results in Jobs</h2>
         <p>
           Download results and the full terminal log for 7 days after
           completion. If a command fails, the email includes the log or a link
@@ -290,11 +309,11 @@ function Guide({ data, notify }) {
         <p>
           Attach up to 8 files (4 MiB total). Orbiter runs offline with{" "}
           {resources(data.limits)}. You can paste recipes that use{" "}
-          <code>$(ORBITER)</code> and literal variables. Shell scripts and Make
-          itself do not run. Each user can have 2 jobs waiting and submit 10 per
-          24 hours.
+          <code>$(ORBITER)</code> and labels. Shell commands do not run: a
+          target that uses one, such as <code>cp</code>, is refused. Each user
+          can have 2 jobs waiting and submit 10 per 24 hours.
         </p>
-        <h2>4. Continue in the same conversation</h2>
+        <h2>5. Continue in the same conversation</h2>
         <p>
           The result arrives as a <b>reply inside your own conversation</b>,
           with your subject. <b>Reply</b> to it with a new command block and the
@@ -504,6 +523,105 @@ function Members({ data, act }) {
         </table>
       </section>
     </>
+  );
+}
+function MagmaMachines({ data, act, notify, refresh }) {
+  const [name, setName] = useState(""),
+    [added, setAdded] = useState(null);
+  async function add(e) {
+    e.preventDefault();
+    try {
+      const { token } = await api("magma_add", { name });
+      setAdded({ name, token });
+      setName("");
+      await refresh();
+    } catch (e) {
+      notify(e.message);
+    }
+  }
+  return (
+    <section className="magma">
+      <h2>Magma</h2>
+      <p>
+        Orbiter steps that need Magma run it on a machine connected here. Its
+        Magma licence must allow serving the members of this portal.
+      </p>
+      <form className="row add" onSubmit={add}>
+        <input
+          required
+          maxLength={80}
+          placeholder="Name, e.g. Office server"
+          aria-label="Machine name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <button className="primary">
+          <Plus />
+          Add machine
+        </button>
+      </form>
+      {added && (
+        <div className="card newtoken" role="status">
+          <p>
+            Token for <b>{added.name}</b>. It is shown only now, so copy it to
+            the client on that machine. Use one token per machine.
+          </p>
+          <code>{added.token}</code>
+          <div className="row">
+            <CopyButton text={added.token} notify={notify} title="Copy token" />
+            <button onClick={() => setAdded(null)}>
+              <Check />
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="card scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Machine</th>
+              <th>Status</th>
+              <th>Last seen</th>
+              <th>Tasks done</th>
+              <th>Access</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.magma.map((m) => (
+              <tr key={m.id}>
+                <td>{m.name}</td>
+                <td>
+                  <Pill state={m.connected ? "connected" : "offline"} />
+                </td>
+                <td>{date(m.seen)}</td>
+                <td>{m.done}</td>
+                <td>
+                  <button
+                    className="danger"
+                    onClick={() =>
+                      confirm(
+                        "Remove " + m.name + "? Its token stops working.",
+                      ) && act("magma_remove", { id: m.id })
+                    }
+                  >
+                    <Trash2 />
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {!data.magma.length && (
+              <tr>
+                <td colSpan={5}>
+                  <small>No machine yet. Steps that need Magma fail.</small>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 function Details({ job: j, close, act }) {
@@ -1090,7 +1208,10 @@ function App() {
               limits={data.limits}
             />
           ) : tab === "Members" && data.admin ? (
-            <Members {...{ data, act }} />
+            <>
+              <Members {...{ data, act }} />
+              <MagmaMachines {...{ data, act, notify, refresh }} />
+            </>
           ) : (
             <Jobs {...{ data, act, navigate, open }} />
           )}

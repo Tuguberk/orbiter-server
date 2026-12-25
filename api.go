@@ -20,6 +20,7 @@ import (
 type Input struct {
 	Email, Password, Action, State, Role string
 	Name, Data                           string
+	File, Target                         string // run one makefile target
 	Title, Code                          *string
 	ID                                   int64
 }
@@ -97,6 +98,7 @@ func (a *App) apiHandler(w http.ResponseWriter, r *http.Request) {
 			for _, m := range data["members"].([]map[string]any) {
 				m["owner"] = m["email"] == a.admin
 			}
+			data["magma"] = a.magmaClients()
 		}
 		reply(w, data)
 		return
@@ -169,6 +171,13 @@ func (a *App) apiHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		a.exec("UPDATE settings SET paused=1-paused")
 		a.wakeWorker() // resuming releases queued jobs
+	case "magma_add", "magma_remove":
+		if !admin {
+			fail(w, 403, "Administrator only")
+			return
+		}
+		a.magmaAdmin(w, path, in)
+		return
 	case "job", "file", "terminal":
 		job := a.one("SELECT * FROM jobs WHERE id=? AND (email=? OR ?)", r.URL.Query().Get("id"), email, admin)
 		if job == nil {

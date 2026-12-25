@@ -8,3 +8,4 @@ public/app.js
 orbiter-server
 .env
 *.md
+magma-client

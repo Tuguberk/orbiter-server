@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -16,7 +17,6 @@ import (
 const (
 	maxWorkspaces = 15
 	maxRunsPerDay = 100
-	maxCode       = 32 << 10
 	liveChunk     = 128 << 10
 	defaultCode   = "-v 2 -define S -set -here \"2,3,5,7,11,13\" -end\n-print_symbols\n"
 )
@@ -42,7 +42,7 @@ func (a *App) workerLimits() any {
 	return l
 }
 func validCode(s string) bool {
-	return len(s) <= maxCode && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
+	return len(s) <= maxSource && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 func (a *App) workspaceFiles(id int64) []File {
@@ -75,6 +75,16 @@ func (a *App) workspaceAPI(w http.ResponseWriter, r *http.Request, path string, 
 		ws["files"] = a.list("SELECT name,length(data) AS size FROM workspace_files WHERE ws=? ORDER BY name", id)
 		ws["runs"] = a.list("SELECT id,state,created,started,ended,note FROM jobs WHERE ws=? ORDER BY id DESC LIMIT 30", id)
 		ws["engine"] = a.engineUp()
+		makefiles := []makefileInfo{}
+		for _, f := range ws["files"].([]map[string]any) {
+			if name := f["name"].(string); isMakefile(name) {
+				if row := a.one("SELECT data FROM workspace_files WHERE ws=? AND name=?", id, name); row != nil {
+					data, _ := row["data"].([]byte)
+					makefiles = append(makefiles, describeMakefile(File{name, data}))
+				}
+			}
+		}
+		ws["makefiles"] = makefiles
 		reply(w, ws)
 	case "wsfile":
 		row := a.one("SELECT name,data FROM workspace_files WHERE ws=(SELECT id FROM workspaces WHERE id=? AND email=?) AND name=?", queryID(r), email, r.URL.Query().Get("name"))
@@ -187,20 +197,40 @@ func cut(s string, n int) string {
 	return s
 }
 
+// makeCommand is the MAKE line for one target. A file name may hold spaces but
+// never a quotation mark (see safeName).
+func makeCommand(file, target string) string {
+	if file == "" {
+		return "MAKE " + target
+	}
+	if strings.IndexFunc(file, unicode.IsSpace) >= 0 || strings.ContainsAny(file, "'#") {
+		file = `"` + file + `"`
+	}
+	return "MAKE -f " + file + " " + target
+}
+
 func (a *App) startRun(w http.ResponseWriter, in Input, email string, ws map[string]any) {
 	if ws == nil {
 		fail(w, 404, "Session not found")
 		return
 	}
 	code := ws["code"].(string)
-	if in.Code != nil {
+	if in.Target != "" {
+		// Run one target and leave the saved code alone.
+		if !targetName.MatchString(in.Target) || (in.File != "" && !safeName(in.File)) {
+			fail(w, 400, "Choose a target of a makefile in this session.")
+			return
+		}
+		code = makeCommand(in.File, in.Target)
+	} else if in.Code != nil {
 		if !validCode(*in.Code) {
-			fail(w, 400, "Use valid UTF-8 text up to 32 KiB without NUL characters.")
+			fail(w, 400, fmt.Sprintf("Use valid UTF-8 text up to %d KiB without NUL characters.", maxSource>>10))
 			return
 		}
 		code = *in.Code
 	}
-	plan, err := parsePipeline(code)
+	files := a.workspaceFiles(in.ID)
+	plan, err := parsePipeline(code, files...)
 	switch {
 	case err != nil:
 		fail(w, 400, err.Error())
@@ -209,7 +239,6 @@ func (a *App) startRun(w http.ResponseWriter, in Input, email string, ws map[str
 		fail(w, 400, "Estimated runtime "+plan.Estimate.String()+" exceeds the "+strconv.Itoa(jobMinutes)+"-minute job limit.")
 		return
 	}
-	files := a.workspaceFiles(in.ID)
 	tx, e := a.db.Begin()
 	check(e)
 	defer tx.Rollback()
@@ -228,7 +257,11 @@ func (a *App) startRun(w http.ResponseWriter, in Input, email string, ws map[str
 		fail(w, 409, fmt.Sprintf("Limit reached. Up to %d session runs per 24 hours.", maxRunsPerDay))
 		return
 	}
-	_, e = tx.Exec("UPDATE workspaces SET code=?,updated=? WHERE id=?", code, now(), in.ID)
+	if in.Target == "" {
+		_, e = tx.Exec("UPDATE workspaces SET code=? WHERE id=?", code, in.ID)
+		check(e)
+	}
+	_, e = tx.Exec("UPDATE workspaces SET updated=? WHERE id=?", now(), in.ID)
 	check(e)
 	res, e := tx.Exec("INSERT INTO jobs(email,title,command,state,created,ws,delivery) VALUES(?,?,?,'queued',?,?,'skipped')", email, ws["title"], code, now(), in.ID)
 	check(e)

@@ -18,6 +18,9 @@ import (
 
 const inputLimit = 4 << 20
 
+// Files handed to pdfLaTeX. They take memory of its container.
+const texInputLimit = 32 << 20
+
 // E-mail may carry 8 attachments; a portal session may hold 50 files.
 const maxInputFiles = 50
 
@@ -95,14 +98,16 @@ func downloadInputs(items []attachment) ([]File, error) {
 	return files, nil
 }
 
+func inputArchive(files []File) ([]byte, error) { return archive(files, inputLimit) }
+
 // The archive is generated here from validated files, never supplied by a user.
-func inputArchive(files []File) ([]byte, error) {
+func archive(files []File, limit int) ([]byte, error) {
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
 	size := 0
 	for _, file := range files {
 		size += len(file.Data)
-		if size > inputLimit || len(files) > maxInputFiles || !safeName(file.Name) {
+		if size > limit || len(files) > maxInputFiles || !safeName(file.Name) {
 			return nil, errInput
 		}
 		if e := tw.WriteHeader(&tar.Header{Name: file.Name, Mode: 0600, Size: int64(len(file.Data)), Typeflag: tar.TypeReg}); e != nil {

@@ -2069,3 +2069,122 @@ button.chip {
   color: var(--muted);
   line-height: 1.55;
 }
+
+/* Makefile targets under the file list */
+.ide:has(.targets) {
+  grid-template-columns: minmax(0, 1fr) 330px;
+}
+.files:has(.targets) .filelist {
+  flex: 0 1 auto;
+  max-height: 40%;
+}
+.targets {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.targets input {
+  flex: 1;
+  width: 0;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}
+.targetlist {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+}
+.mkname {
+  padding: 6px 8px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.mkerror {
+  display: block;
+  margin-top: 2px;
+  color: #ae4141;
+  line-height: 1.5;
+}
+.target {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.target:hover {
+  background: #f2f5fb;
+}
+.target .tname {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #26344d;
+}
+.target button {
+  flex: none;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: #5b6a85;
+}
+.target button:hover:enabled {
+  color: var(--blue);
+  background: #e0e7ff;
+}
+.target button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* One column on narrow screens. Last, so that it wins over the rules above. */
+@media (max-width: 1000px) {
+  .sessions {
+    height: auto;
+  }
+  .tabs,
+  .output .panebar {
+    flex-wrap: wrap;
+  }
+  .ide,
+  .ide:has(.targets) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 340px auto 420px;
+  }
+  .files,
+  .output {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .filelist,
+  .files:has(.targets) .filelist {
+    max-height: 220px;
+  }
+  .targetlist {
+    max-height: 340px;
+  }
+}
+.magma {
+  margin-top: 40px;
+}
+.pill.connected {
+  background: #e5f7ee;
+  color: #167553;
+}
+.newtoken {
+  padding: 18px 20px;
+  margin-bottom: 24px;
+}
+.newtoken p {
+  margin: 0;
+}
+.newtoken code {
+  display: block;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}

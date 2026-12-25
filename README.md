@@ -90,6 +90,8 @@ orbiter -v 2 -define G -graph -Hamming 3 2 -end
 orbiter -v 2 -csv_file_select_cols Hamming_3_2.csv _one C0
 ```
 
+Labels and `MAKE` lines work here as they do in e-mail, see [Labels](#labels) and [Makefiles](#makefiles). When a makefile is among the session's files, a single target can also be run on its own without changing the saved commands.
+
 Session runs are ordinary jobs that are hidden from the Jobs list and have their own quota.
 
 ### Email
@@ -107,9 +109,44 @@ The reply contains the terminal output, CSV files, the TeX source and a compiled
 
 - Start each step with `orbiter`, `orbiter.out` or `$(ORBITER)`, or separate steps with a line containing only `---`. Quote arguments that contain spaces.
 - Attach input files (up to 8, 4 MiB in total, unique names). Use them by name in the commands.
-- A step that exits with a non-zero status stops the sequence and the log is included in the reply.
+- A step that exits with a non-zero status stops the sequence and the log is included in the reply. Every TeX report that was written is still compiled to PDF where possible.
 - Add `ESTIMATE 3m` before the first command to declare the expected runtime. Estimates above 30 minutes are rejected before a container starts.
-- A simple Makefile recipe such as [`examples/reflections.orb`](examples/reflections.orb) can be pasted in. Plain `NAME=value` definitions are expanded once, targets and comments are skipped, and the `pdflatex` and `open` lines are replaced by automatic PDF compilation. Dependencies, loops and shell commands are not executed.
+- A recipe such as [`examples/reflections.orb`](examples/reflections.orb) can be pasted in as it is. All its commands run in order, and the `pdflatex` and `open` lines are skipped because PDFs are compiled automatically. To choose among several targets, use a [`MAKE` line](#makefiles).
+
+### Labels
+
+Give long data a name on a line of its own and write `$(NAME)` where you need it. This works in e-mail and in sessions.
+
+```text
+MY-SET="1, 2, 3, 5, 8, 13"   # element numbers
+orbiter -v 2 -define S -set -here $(MY-SET) -end -print_symbols
+```
+
+- Names may contain letters, digits, `_`, `-` and `.`, and may start with a digit. `${NAME}` means the same as `$(NAME)`.
+- A label may use other labels, and it may be defined after the line that uses it. If a label is defined twice, the last definition counts.
+- In a definition, text after `#` is a comment, except inside quotation marks.
+- A label that is not defined, or that refers to itself, stops the job before it starts, with a message that names it. Other uses of `$(...)`, such as `$(shell ...)`, are refused.
+- `$(ORBITER)` and `$(ORBITER_EXE_PATH)` are set by the server and cannot be changed.
+- The text of a job may have 256 KiB, and all its commands together 512 KiB after the labels are filled in. A single argument may have 120 KiB, and a job 10,000 arguments. Put larger data into an input file.
+
+### Makefiles
+
+Attach your makefile to the e-mail (or upload it to the session) and name the targets to run:
+
+```text
+BEGIN ORBITER
+MAKE report
+END ORBITER
+```
+
+- `MAKE` is written in capitals at the start of a line. It takes one or more targets. You can use several `MAKE` lines and mix them with ordinary commands. They run in order.
+- The file may be called `makefile`, `Makefile` or `GNUmakefile`, or end in `.mk` or `.makefile`. With several makefiles, or with another file name, write `MAKE -f graphs.mk target`. Put a name that contains spaces in quotation marks.
+- You can also paste the makefile into the job, together with the `MAKE` line. Then only the named targets run.
+- Prerequisites that are targets run first, once for each `MAKE` line.
+- `NAME=value` lines in the job replace the values in the makefile.
+- In a target, only lines that start with `$(ORBITER)` or `orbiter` run. `pdflatex`, `open` and `echo` lines are skipped. Any other command, such as `cp` or `rm`, and shell features such as `>` or `&&`, stop the job before it starts with a message that names the target. Neither make nor a shell is run.
+- Conditional parts (`ifeq`, `ifdef`, `define`) are not supported, and `include` lines are ignored.
+- In a reply, the makefile of the earlier job is still available.
 
 ### Continuing a conversation
 
@@ -142,6 +179,7 @@ Results go to the approved sender, and everyone else in To or CC of the original
 | Memory / CPU per job | 2 GiB / 1 vCPU (default) | same, see [Resource profile](#resource-profile) |
 | Network inside the container | none | none |
 | Input files | 8, 4 MiB total | 50, 4 MiB total |
+| Text of a job | 256 KiB | 256 KiB |
 | Result files | 8, 100 MiB total | 50, 100 MiB total |
 | Quota | 10 requests per 24 h, 2 waiting | 100 runs per 24 h, 1 active, 15 sessions |
 | Live output in the page | n/a | first 256 KiB (full log downloadable) |
@@ -150,7 +188,69 @@ At most 20 MiB of results are attached to the result e-mail; larger files stay d
 
 Job metadata is kept for 30 days. Commands, logs, inputs and results become inaccessible 7 days after the job finishes and are removed by a cleanup that runs every five minutes.
 
-Programs that are not in the image, such as Magma or GAP, cannot be used.
+Programs that are not in the image, such as GAP, cannot be used. Magma works through a connected machine, see [Remote Magma](#remote-magma).
+
+## Remote Magma
+
+Some Orbiter functions (conjugacy classes, normalizers, centralizers, subgroup lattices) call [Magma](http://magma.maths.usyd.edu.au/), which is commercial and not part of the images. Instead, a machine that has Magma connects to the portal, takes the Magma files that jobs produce, runs them and sends the output files back. Orbiter itself is not changed, and every approved member can use it.
+
+**Whoever connects a machine must make sure that their Magma licence allows serving the portal's users.**
+
+### Connecting a machine
+
+1. As an admin open **Members**, enter a name under **Magma** and press **Add machine**. The token is shown once. Use one token per machine.
+2. Build and start the client, a small C++ program in [`magma-client/`](magma-client/README.md), on that machine with the portal's address and the token. The machine only makes outgoing HTTPS connections, so it needs no open port.
+3. The list shows whether it is connected, when it was last seen and how many tasks it has done. **Remove** makes its token invalid at once, and its current task goes to another machine.
+
+Several machines can be connected. Each works on one task at a time.
+
+### How it works
+
+```mermaid
+sequenceDiagram
+    participant O as Orbiter container
+    participant K as Worker
+    participant W as Web process
+    participant M as Magma machine
+    M->>W: GET /magma/v1/task (held up to 50 s)
+    O->>K: "magma FILE" prints a marker on stderr
+    K->>O: docker exec: read FILE
+    K->>W: magma_tasks (SQLite) + pipe
+    W->>M: the Magma code
+    M->>W: POST the output file
+    W->>K: magma_answers (SQLite) + pipe
+    K->>O: docker exec: write the output file, continue
+```
+
+- The container keeps its restrictions, including having no network. `magma` in the image is a short script that asks the worker and waits.
+- Some Orbiter functions stop after calling Magma and expect to be started again. When a step fails but Magma gave it a new answer, the step is run again (up to 20 times), and the log says so.
+- If no machine has been seen for a minute, the call fails at once with "This step needs Magma, but no Magma machine is connected right now." Otherwise the job waits, within its normal 30 minutes and occupying its worker slot. Cancelling a job cancels its task unless another job needs the same one.
+- A machine that goes silent for a minute loses its task to the next one. After three attempts the call fails.
+- The reverse proxy must allow requests of 50 seconds, and uploads of up to 32 MiB.
+
+### Stored answers
+
+Magma may list the same classes or generators in a different order each time, while Orbiter numbers objects by that order. So the first answer to a Magma file is stored under the SHA-256 of the file, and the same file gets this answer from then on, whichever machine computed it. Jobs that need the same file at the same time share one task. Failures and empty answers are not stored.
+
+The store holds up to 512 MiB. When it is full, the answers that have not been used for the longest time are deleted, and a deleted one may come back in a different order. Stored answers are not subject to the 7-day retention: they contain the output and the hash, but neither the Magma code nor who asked.
+
+### Security
+
+- Tokens are 32 random bytes and only their hash is stored. A token gives access to the task routes and nothing else.
+- Members can influence the Magma code, and a determined one can write it freely. **The machine's owner should treat it as untrusted input**: the client checks it against an allow-list before running it, and it should run as an unprivileged account.
+- The server accepts a Magma file of at most 8 MiB with one plain output file name, a result of at most 32 MiB and an error text of at most 8 KiB. A member has at most one task at a time, because their jobs run one after the other.
+- Whoever runs a connected machine sees the Magma files and determines the answers, so connect only machines you trust.
+
+### Protocol (version 1)
+
+Every request carries `Authorization: Bearer <token>`. An unknown token gets 401.
+
+| Request | Answer |
+|---|---|
+| `GET /magma/v1/task` | 200 with the Magma code, `X-Task-Id` and `X-Time-Limit` (seconds), or 204 after 50 s without work. A task the machine still had is given up |
+| `GET /magma/v1/task/<id>` | Keep-alive, every 15 s while computing. 200 to go on, 410 to stop |
+| `POST /magma/v1/task/<id>/result` | The output file. 200 when stored, 410 when no longer wanted, 413 when too large |
+| `POST /magma/v1/task/<id>/error` | A text for the job's owner. 200 or 410 |
 
 ## Deployment
 
@@ -214,9 +314,9 @@ If the server already runs a Traefik reverse proxy on an external Docker network
 
 ```sh
 # 1. Sandbox images. The Orbiter build is heavy: on a shared server limit it with a dedicated builder.
-mkdir -p .build/images && curl -L https://codeload.github.com/abetten/orbiter/tar.gz/968c588c24be6934bdc786dc767f0d4e0ff9ed03 -o .build/images/source.tar.gz
+mkdir -p .build/images && curl -L https://codeload.github.com/abetten/orbiter/tar.gz/f341390e0069dd7e26c62147e5d23261be7dca4f -o .build/images/source.tar.gz
 docker buildx create --name orbiter-build --driver docker-container --driver-opt memory=3g --driver-opt cpuset-cpus=0-1
-docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target orbiter --build-arg JOBS=2 -t orbiter-engine:pilot .build/images
+docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target orbiter --build-arg JOBS=2 --label org.opencontainers.image.revision=f341390e0069dd7e26c62147e5d23261be7dca4f -t orbiter-engine:pilot .build/images
 docker buildx build --builder orbiter-build --load -f sandbox/Dockerfile --target latex -t orbiter-tex:pilot .build/images
 docker buildx rm orbiter-build
 
@@ -268,10 +368,13 @@ If you find a vulnerability, please report it privately rather than in a public 
 main.go, api.go       HTTP server, schema, authentication, JSON API
 workspace.go          Sessions: workspaces, uploads, runs, live output
 mail.go, command.go   Inbound email parsing and the Resend client
-inputs.go, pipeline.go  Attachments and multi-step command plans
+inputs.go, pipeline.go  Attachments, multi-step command plans and labels
+makefile.go           Reads makefiles and plans MAKE lines
 worker.go, terminal.go  Job runner, Docker invocation, live transcript
+magma.go, magma_worker.go  Remote Magma: task routes and store, container side
+magma-client/         C++ client for the machine that has Magma
 web/                  React front end (TypeScript), bundled into public/app.js
-sandbox/Dockerfile    Orbiter and pdfLaTeX images
+sandbox/Dockerfile    Orbiter and pdfLaTeX images, magma script
 Dockerfile, compose.yaml   container image and Compose deployment
 deploy/               systemd units and worker limits example
 ```
@@ -280,6 +383,7 @@ deploy/               systemd units and worker limits example
 make test                      # vet and unit tests, no Docker required
 make integration               # real Orbiter and TeX containers, local mail stub
 ALL_FIELDS=1 make integration  # extended test over many finite fields
+ENGINE_IMAGE=my:tag make integration  # run the Magma tests with another Orbiter image
 make frontend                  # type-check and bundle the front end
 ```
 

@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.tools/go/bin:$(PATH)
 GOFLAGS ?= -tags libsqlite3
-VERSION := 968c588c24be6934bdc786dc767f0d4e0ff9ed03
+VERSION := f341390e0069dd7e26c62147e5d23261be7dca4f
 JOBS ?= 4
 
 .PHONY: all frontend test integration images dev samples run worker check-images
@@ -24,7 +24,8 @@ integration: check-images
 check-images:
 	@docker image inspect orbiter-engine:pilot orbiter-tex:pilot >/dev/null || (echo 'Build the sandbox images with make images'; exit 1)
 
-.tools/images/source.tar.gz:
+# Depends on this file, so that a new VERSION is really downloaded.
+.tools/images/source.tar.gz: Makefile
 	mkdir -p .tools/images
 	curl --fail --location --retry 3 --speed-limit 1024 --speed-time 60 https://codeload.github.com/abetten/orbiter/tar.gz/$(VERSION) -o $@.tmp
 	gzip -t $@.tmp

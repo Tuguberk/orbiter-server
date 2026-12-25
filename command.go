@@ -7,11 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-// orbiterArgs splits a single Orbiter invocation. Quotes group arguments but
-// no variable expansion, substitution, globbing or shell evaluation occurs.
-func orbiterArgs(command string) ([]string, error) {
-	if len(command) > 32<<10 || !utf8.ValidString(command) || strings.IndexByte(command, 0) >= 0 {
-		return nil, errors.New("Use valid UTF-8 text up to 32 KiB without NUL characters.")
+// splitWords splits a command line. Quotes group arguments but no variable
+// expansion, substitution, globbing or shell evaluation occurs.
+func splitWords(command string) ([]string, error) {
+	if !utf8.ValidString(command) || strings.IndexByte(command, 0) >= 0 {
+		return nil, errors.New("Use valid UTF-8 text without NUL characters.")
 	}
 	var args []string
 	var word strings.Builder
@@ -59,6 +59,15 @@ func orbiterArgs(command string) ([]string, error) {
 		return nil, errors.New("Close the quotation marks or finish the line continuation.")
 	}
 	flush()
+	return args, nil
+}
+
+// orbiterArgs splits a single Orbiter invocation and drops the program name.
+func orbiterArgs(command string) ([]string, error) {
+	args, err := splitWords(command)
+	if err != nil {
+		return nil, err
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "orbiter", "orbiter.out", "./orbiter", "./orbiter.out", "/usr/local/bin/orbiter", "$(ORBITER)":

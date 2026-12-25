@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +83,17 @@ run_step() {
  if test "$status" -ne 0; then return 0; fi
  step=$((step+1))
  printf '\n=== Orbiter step %s ===\n' "$step" >&2
- stdbuf -oL -eL /usr/local/bin/orbiter "$@" </dev/null >&2 || status=$?
+ repeats=0
+ while :; do
+  status=0
+  rm -f /tmp/magma.new
+  stdbuf -oL -eL /usr/local/bin/orbiter "$@" </dev/null >&2 || status=$?
+  # Some Orbiter functions stop after calling Magma and expect to be run again,
+  # when the output file exists. Every repeat needs a new answer.
+  if test "$status" -eq 0 || ! test -e /tmp/magma.new || test "$repeats" -ge 20; then break; fi
+  repeats=$((repeats+1))
+  printf '\n=== Magma has answered. Running step %s again ===\n' "$step" >&2
+ done
  printf '\n=== Step %s exited with status %s ===\n' "$step" "$status" >&2
 }
 `
@@ -128,19 +139,25 @@ if test -f omitted.txt; then set -- "$@" omitted.txt; fi
 tar -cf - -- "$@"
 `
 const texBody = `
-cat > report.tex
+mkdir job
+cd job
+tar --no-same-owner --no-same-permissions -xf -
+cp -- "$1" orbiter-main.tex
 # pdfLaTeX is noisy (font paths wrapped at 79 columns). Keep its log out of the
 # transcript unless it fails, and show only the summary line on success.
-if pdflatex -no-shell-escape -interaction=nonstopmode -halt-on-error report.tex >texlog.txt 2>&1; then
- grep -a '^Output written on report.pdf' texlog.txt >&2 || true
+if pdflatex -no-shell-escape -interaction=nonstopmode -halt-on-error orbiter-main.tex >texlog.txt 2>&1; then
+ grep -a '^Output written on orbiter-main.pdf' texlog.txt >&2 || true
 else
  code=$?
  echo "pdfLaTeX failed. End of its log:" >&2
  tail -n 40 texlog.txt >&2
  exit "$code"
 fi
-cat report.pdf
+cat orbiter-main.pdf
 `
+
+// The image with Orbiter. Tests may choose another one.
+var engineImage = "orbiter-engine:pilot"
 
 type bounded struct {
 	buf bytes.Buffer
@@ -153,18 +170,27 @@ func (b *bounded) Write(p []byte) (int, error) {
 	}
 	return b.buf.Write(p)
 }
-func container(ctx context.Context, name string, tex bool, input []byte, steps [][]string, limit int, terminal io.Writer) ([]byte, error) {
+
+// container runs the steps, or, when tex names a file of the input archive,
+// compiles that file to PDF.
+func container(ctx context.Context, name, tex string, input []byte, steps [][]string, limit int, terminal io.Writer) ([]byte, error) {
 	memMB := limits.MemoryMB
-	image, script, args := "orbiter-engine:pilot", "", []string(nil)
-	if tex {
+	image, script, args := engineImage, "", []string(nil)
+	if tex != "" {
 		image, memMB = "orbiter-tex:pilot", limits.TexMB
-		script = supervise(memMB) + texBody
+		script, args = supervise(memMB)+texBody, []string{tex}
 	} else {
 		script, args = invocationN(steps, limit)
 	}
+	nonce := "" // without one the magma script in the container just says no
+	if magma := magmaFrom(ctx); magma != nil && tex == "" {
+		bridge := magma.bridge(ctx, name, terminal)
+		defer bridge.close()
+		nonce, terminal = bridge.nonce, bridge.stderr
+	}
 	mem := strconv.Itoa(memMB) + "m"
 	workMB := min(240, memMB/2)
-	opts := []string{"run", "--rm", "-i", "--name", name, "--pull=never", "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=64", "--cpus=" + limits.cpuFlag(), "--memory=" + mem, "--memory-swap=" + mem, "--ulimit=cpu=" + strconv.Itoa(jobMinutes*60) + ":" + strconv.Itoa(jobMinutes*60+1), "--ulimit=fsize=" + strconv.Itoa(resultBytes+8<<20) + ":" + strconv.Itoa(resultBytes+8<<20), "--log-driver=none", "--tmpfs=/work:rw,mode=1777,noexec,nosuid,nodev,size=" + strconv.Itoa(workMB) + "m", "--tmpfs=/tmp:rw,mode=1777,noexec,nosuid,nodev,size=16m", "-e", "HOME=/tmp", "-e", "openin_any=p", "-e", "openout_any=p", "-w", "/work", image, "/bin/sh", "-c", script, "run"}
+	opts := []string{"run", "--rm", "-i", "--name", name, "--pull=never", "--network=none", "--read-only", "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=64", "--cpus=" + limits.cpuFlag(), "--memory=" + mem, "--memory-swap=" + mem, "--ulimit=cpu=" + strconv.Itoa(jobMinutes*60) + ":" + strconv.Itoa(jobMinutes*60+1), "--ulimit=fsize=" + strconv.Itoa(resultBytes+8<<20) + ":" + strconv.Itoa(resultBytes+8<<20), "--log-driver=none", "--tmpfs=/work:rw,mode=1777,noexec,nosuid,nodev,size=" + strconv.Itoa(workMB) + "m", "--tmpfs=/tmp:rw,mode=1777,noexec,nosuid,nodev,size=16m", "-e", "HOME=/tmp", "-e", "MAGMA_NONCE=" + nonce, "-e", "openin_any=p", "-e", "openout_any=p", "-w", "/work", image, "/bin/sh", "-c", script, "run"}
 	cmd := exec.CommandContext(ctx, "docker", append(opts, args...)...)
 	cmd.Stdin = bytes.NewReader(input)
 	out := &bounded{max: resultBytes + 4<<20}
@@ -197,7 +223,7 @@ type Result struct {
 }
 
 func compute(ctx context.Context, name, command string, inputs ...File) Result {
-	plan, err := parsePipeline(command)
+	plan, err := parsePipeline(command, inputs...)
 	if err != nil {
 		return Result{State: "failed", Note: err.Error()}
 	}
@@ -207,8 +233,9 @@ func compute(ctx context.Context, name, command string, inputs ...File) Result {
 	return r
 }
 
-// E-mailed results stay at 8 attachments. Portal sessions may keep more.
-const resultFiles, sessionResultFiles = 8, 50
+// One report of a group already comes with 17 files, so this is generous. What
+// an e-mail cannot carry stays in the portal.
+const resultFiles = 50
 
 func execute(ctx context.Context, name string, plan pipeline, terminal io.Writer, inputs ...File) Result {
 	return executeN(ctx, name, plan, terminal, resultFiles, inputs...)
@@ -217,8 +244,11 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 	r.State = "failed"
 	ctx, cancel := context.WithTimeout(ctx, jobTimeout)
 	defer cancel()
+	step, status := 0, -1
 	defer func() {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// A step that failed in time stays the reported error, even when the
+		// deadline passes during the PDF builds after it.
+		if status <= 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			r.State = "timed_out"
 			r.Note = fmt.Sprintf("Job exceeded the shared %d-minute limit.", jobMinutes)
 		}
@@ -228,13 +258,12 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 		r.Note = err.Error()
 		return r
 	}
-	raw, e := container(ctx, name, false, input, plan.Steps, limit, terminal)
+	raw, e := container(ctx, name, "", input, plan.Steps, limit, terminal)
 	if e != nil {
 		r.Note = "Orbiter sandbox stopped. Check the image and resource limits. " + e.Error()
 		return r
 	}
 	tr := tar.NewReader(bytes.NewReader(raw))
-	step, status := 0, -1
 	size := 0
 	seen := map[string]bool{}
 	for {
@@ -280,24 +309,72 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 		return r
 	}
 	if status != 0 {
-		r.Note += fmt.Sprintf("Orbiter step %d of %d exited with status %d.", step, len(plan.Steps), status)
+		r.Note = fmt.Sprintf("Orbiter step %d of %d exited with status %d. ", step, len(plan.Steps), status) + r.Note
+		addPDFs(ctx, name, &r, seen, size, limit, terminal)
 		return r
 	}
 	r.State = "succeeded"
+	addPDFs(ctx, name, &r, seen, size, limit, terminal)
+	if r.Note != "" {
+		r.State = "partial"
+	}
+	return r
+}
+
+// A .tex without a document class is a part that a report reads with \\input.
+var texDocument = regexp.MustCompile(`(?m)^[^%\n]*\\document(?:class|style)\b`)
+
+// texArchive packs a report with the files it may include: drawings and tables
+// that Orbiter wrote next to it.
+func texArchive(main File, all []File) ([]byte, error) {
+	files, size := []File{main}, len(main.Data)
+	for _, f := range all {
+		switch strings.ToLower(path.Ext(f.Name)) {
+		case ".tex", ".sty", ".cls", ".png", ".jpg", ".jpeg", ".pdf":
+			if f.Name != main.Name && size+len(f.Data) <= texInputLimit {
+				files = append(files, f)
+				size += len(f.Data)
+			}
+		}
+	}
+	return archive(files, max(texInputLimit, len(main.Data)))
+}
+
+// addPDFs compiles every result .tex that has no PDF yet. It adds files and
+// notes but never changes the state. A .tex of a failed job may be cut off, so
+// there a TeX error is one line and its log does not bury the Orbiter error.
+func addPDFs(ctx context.Context, name string, r *Result, seen map[string]bool, size, limit int, terminal io.Writer) {
 	for _, f := range r.Files {
-		if !strings.EqualFold(path.Ext(f.Name), ".tex") {
+		if !strings.EqualFold(path.Ext(f.Name), ".tex") || !texDocument.Match(f.Data) {
 			continue
 		}
 		pdfName := strings.TrimSuffix(f.Name, path.Ext(f.Name)) + ".pdf"
 		if seen[pdfName] {
 			continue
 		}
-		if len(r.Files) >= limit || ctx.Err() != nil {
+		if len(r.Files) >= limit {
 			r.Note += "No PDF for " + f.Name + " (report limit). "
 			continue
 		}
+		if ctx.Err() != nil {
+			r.Note += "No PDF for " + f.Name + " (time limit). "
+			continue
+		}
 		fmt.Fprintf(terminal, "\n=== pdfLaTeX: %s ===\n", f.Name)
-		pdf, e := container(ctx, name, true, f.Data, nil, 0, terminal)
+		var texLog bytes.Buffer
+		input, e := texArchive(f, r.Files)
+		check(e)
+		pdf, e := container(ctx, name, f.Name, input, nil, 0, &texLog)
+		if r.State == "failed" && (e != nil || !bytes.HasPrefix(pdf, []byte("%PDF-"))) {
+			note := "No PDF for " + f.Name + " (the file may be incomplete because the job failed). "
+			if ctx.Err() != nil {
+				note = "No PDF for " + f.Name + " (time limit). "
+			}
+			fmt.Fprintln(terminal, note)
+			r.Note += note
+			continue
+		}
+		terminal.Write(texLog.Bytes())
 		if e != nil || !bytes.HasPrefix(pdf, []byte("%PDF-")) || size+len(pdf) > resultBytes {
 			r.Note += "PDF unavailable for " + f.Name + ". Check the TeX source or the " + strconv.Itoa(resultBytes>>20) + " MiB limit. "
 		} else {
@@ -306,12 +383,12 @@ func executeN(ctx context.Context, name string, plan pipeline, terminal io.Write
 			seen[pdfName] = true
 		}
 	}
-	if r.Note != "" {
-		r.State = "partial"
-	}
-	return r
 }
-func jobName(id int64) string { return "orbiter-job-" + strconv.FormatInt(id, 10) }
+
+// A variable so that test runs on one machine do not share container names.
+var jobPrefix = "orbiter-job-"
+
+func jobName(id int64) string { return jobPrefix + strconv.FormatInt(id, 10) }
 func (a *App) work() {
 	for _, job := range a.list("SELECT id FROM jobs WHERE state='running'") {
 		remove(jobName(job["id"].(int64)))
@@ -330,6 +407,7 @@ func (a *App) work() {
 	if err := listen(a.dir, "wake", a.workWake.notify); err != nil {
 		log.Printf("Wake pipe unavailable, polling every %d s: %v", limits.PollSec, err)
 	}
+	a.startMagmaWorker()
 	log.Printf("Worker ready: %d slot(s), %d MiB and %s CPU per job, idle poll %d s", limits.Slots, limits.MemoryMB, limits.cpuFlag(), limits.PollSec)
 	a.wakeDeliver() // results of jobs that were interrupted by a restart
 	for i := 1; i < limits.Slots; i++ {
@@ -376,7 +454,8 @@ func (a *App) runOne() bool {
 	live := j["ws"] != nil
 	var t *transcript
 	inputs := a.jobInputs(id)
-	plan, err := parsePipeline(j["command"].(string))
+	magma := &magmaJob{app: a}
+	plan, err := parsePipeline(j["command"].(string), inputs...)
 	key := plan.fingerprint(inputs)
 	switch {
 	case err != nil:
@@ -389,11 +468,7 @@ func (a *App) runOne() bool {
 			fmt.Fprintf(t, "%s\n", n)
 		}
 		go func() {
-			limit := resultFiles
-			if live {
-				limit = sessionResultFiles
-			}
-			r := executeN(ctx, jobName(id), plan, t, limit, inputs...)
+			r := execute(magma.attach(ctx), jobName(id), plan, t, inputs...)
 			t.flush()
 			r.Output = t.preview.String()
 			done <- r
@@ -416,7 +491,7 @@ func (a *App) runOne() bool {
 			b, e := json.Marshal(r.Files)
 			check(e)
 			a.exec("UPDATE jobs SET state=?,note=?,output=?,files=?,ended=?,delivery=CASE WHEN ws IS NULL THEN 'pending' ELSE 'skipped' END WHERE id=? AND state='running'", r.State, r.Note, r.Output, b, now(), id)
-			if r.State == "timed_out" {
+			if r.State == "timed_out" && !magma.cutOff.Load() { // waiting for Magma says nothing about the workload
 				a.exec("INSERT INTO timeouts(job,fingerprint) SELECT id,? FROM jobs WHERE id=? AND state='timed_out'", key, id)
 			}
 			log.Print(fmt.Sprintf("Job #%d %s", id, r.State))

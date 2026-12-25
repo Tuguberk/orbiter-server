@@ -16,6 +16,8 @@ import (
 //	wake     web -> worker   a job was queued, the queue was resumed, a user was approved
 //	deliver  worker -> web   a job finished and its result e-mail is due
 //
+// Remote Magma adds two more pipes, see magma.go.
+//
 // A pipe is not a socket, so the services' address-family restrictions still
 // apply. Writing is best effort and never blocks. If a poke is lost, a slow
 // fallback poll finds the work anyway.

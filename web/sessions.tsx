@@ -21,6 +21,8 @@ import {
   Check,
   X,
   LayoutList,
+  ListPlus,
+  ListTree,
   FileText,
   CircleHelp,
   Copy,
@@ -58,7 +60,7 @@ const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 // Colours for the few token kinds an Orbiter command line has.
 const tokens =
-  /(^[ \t]*#[^\n]*)|("(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?)|((?<=^|\s)-{1,2}[A-Za-z_][\w-]*)|(\b\d+(?:\.\d+)?\b)|(^[ \t]*orbiter\b)/gm;
+  /(^[ \t]*#[^\n]*)|("(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?)|((?<=^|\s)-{1,2}[A-Za-z_][\w-]*)|(\b\d+(?:\.\d+)?\b)|(^[ \t]*(?:orbiter\b|MAKE(?=[ \t]))|\$\(\w[\w.-]*\)|\$\{\w[\w.-]*\})/gm;
 const kinds = ["", "c", "s", "f", "n", "k"];
 function highlight(text: string): ReactNode[] {
   const out: ReactNode[] = [];
@@ -471,6 +473,115 @@ function Output({ text, run, runs, onPick, onOpen }) {
   );
 }
 
+// ---- Makefile targets ---------------------------------------------------
+type Makefile = { name: string; targets: string[] | null; error: string };
+const FILTER_FROM = 8;
+const MAX_TARGETS = 200; // rows drawn at once; the filter reaches the rest
+// Lets long names wrap after an underscore instead of anywhere.
+const breakable = (name: string) =>
+  name.split(/(?<=_)/).map((part, i) => (
+    <React.Fragment key={i}>
+      {part}
+      <wbr />
+    </React.Fragment>
+  ));
+
+function Targets({
+  makefiles,
+  busy,
+  onRun,
+  onInsert,
+}: {
+  makefiles: Makefile[];
+  busy: boolean;
+  onRun: (file: string, target: string) => void;
+  onInsert: (line: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const total = makefiles.reduce((n, m) => n + (m.targets || []).length, 0);
+  const filter = total > FILTER_FROM;
+  const words = filter ? query.trim().toLowerCase() : "";
+  let room = MAX_TARGETS,
+    found = 0;
+  const groups = makefiles.map((m) => {
+    const hits = (m.targets || []).filter((t) =>
+      t.toLowerCase().includes(words),
+    );
+    const shown = hits.slice(0, room);
+    room -= shown.length;
+    found += hits.length;
+    return { ...m, shown };
+  });
+  const make = (file: string, target: string) =>
+    makefiles.length < 2
+      ? "MAKE " + target
+      : `MAKE -f ${/^[\w.-]+$/.test(file) ? file : `"${file}"`} ${target}`;
+  return (
+    <section className="targets" aria-label="Makefile targets">
+      <div className="panebar">
+        <h2>
+          <ListTree />
+          Targets
+        </h2>
+        <small role="status">{words ? `${found} of ${total}` : total}</small>
+        {filter && (
+          <input
+            type="search"
+            aria-label="Filter targets"
+            placeholder="Filter"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        )}
+      </div>
+      <div className="targetlist">
+        {groups.map((m) => (
+          <div key={m.name} role="group" aria-label={"Targets of " + m.name}>
+            {(makefiles.length > 1 || m.error) && (
+              <div className="mkname">
+                <b>{m.name}</b>
+                {m.error && <span className="mkerror">{m.error}</span>}
+              </div>
+            )}
+            {m.shown.map((t) => (
+              <div className="target" key={t}>
+                <span className="tname">{breakable(t)}</span>
+                <button
+                  type="button"
+                  title="Add to the commands"
+                  aria-label={`Add ${make(m.name, t)} to the commands`}
+                  onClick={() => onInsert(make(m.name, t))}
+                >
+                  <ListPlus />
+                </button>
+                <button
+                  type="button"
+                  title="Run this target"
+                  aria-label={"Run target " + t}
+                  disabled={busy}
+                  onClick={() => onRun(m.name, t)}
+                >
+                  <Play />
+                </button>
+              </div>
+            ))}
+          </div>
+        ))}
+        {words && !found && <p className="hint">No target matches.</p>}
+        {!total && makefiles.every((m) => !m.error) && (
+          <p className="hint">This makefile has no targets.</p>
+        )}
+        {found > MAX_TARGETS && (
+          <p className="hint">
+            Showing the first {MAX_TARGETS} of {found}. Use the filter to find
+            the others.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function Files({
   files,
   results,
@@ -482,6 +593,7 @@ function Files({
   onOpen,
   onRemoved,
   active,
+  children,
 }) {
   const pick = useRef<HTMLInputElement>(null),
     [over, setOver] = useState(false),
@@ -539,6 +651,7 @@ function Files({
           type="button"
           className="mini"
           disabled={busy}
+          title="Upload data files or a makefile"
           onClick={() => pick.current?.click()}
         >
           <Upload />
@@ -600,8 +713,8 @@ function Files({
         ))}
         {!files.length && (
           <p className="hint">
-            Drop data files here or use Upload. Up to {MAX_FILES} files, 4 MB in
-            total. Click a file to preview it.
+            Drop data files or a makefile here, or use Upload. Up to {MAX_FILES}{" "}
+            files, 4 MB in total. Click a file to preview it.
           </p>
         )}
         {results.length > 0 && (
@@ -633,9 +746,12 @@ function Files({
           </>
         )}
       </div>
-      <p className="foot">
-        Files are available by name in every run, next to the commands.
-      </p>
+      {children || (
+        <p className="foot">
+          Files are available by name in every run, next to the commands. Upload
+          a makefile to run its targets.
+        </p>
+      )}
     </section>
   );
 }
@@ -705,6 +821,7 @@ function Help({ engine, limits, onClose, onInsert }) {
           ? `; up to ${limits.slots} runs at once across all users`
           : ""),
     ],
+    ["Commands", "up to 256 KiB of text"],
     ["Files in", "up to 50 files, 4 MiB in total"],
     ["Files out", "up to 50 files, 100 MiB in total"],
     ["Runs", "one at a time per person, 100 per day"],
@@ -760,6 +877,29 @@ function Help({ engine, limits, onClose, onInsert }) {
             it.
           </li>
         </ol>
+        <h2>Labels and makefiles</h2>
+        <section className="example">
+          <b>Labels</b>
+          <p>
+            Give a long text a name on a line of its own, then write{" "}
+            <code>$(NAME)</code> wherever you need it.
+          </p>
+          <pre>
+            {'PRIMES="2,3,5,7,11,13"\n'}
+            {"orbiter -v 2 -define S -set -here $(PRIMES) -end -print_symbols"}
+          </pre>
+        </section>
+        <section className="example">
+          <b>Makefiles</b>
+          <p>
+            Upload a makefile in the <b>Files</b> panel to see its targets. Run
+            one from the list, or add it to your commands as a <code>MAKE</code>{" "}
+            line. Running from the list leaves your commands as they are. If the
+            session has several makefiles, name the file:{" "}
+            <code>MAKE -f graphs.mk Hamming_3_2</code>.
+          </p>
+          <pre>MAKE Hamming_3_2</pre>
+        </section>
         <h2>Limits</h2>
         <dl className="limits">
           {rows.map(([k, v]) => (
@@ -826,6 +966,7 @@ export default function Sessions({
     [code, setCode] = useState(""),
     [title, setTitle] = useState(""),
     [files, setFiles] = useState<any[]>([]),
+    [makefiles, setMakefiles] = useState<Makefile[]>([]),
     [runs, setRuns] = useState<any[]>([]),
     [runId, setRunId] = useState(0),
     [run, setRun] = useState<any>(null),
@@ -852,6 +993,7 @@ export default function Sessions({
     try {
       const d = await api("workspace?id=" + id);
       setFiles(d.files);
+      setMakefiles(d.makefiles || []);
       setRuns(d.runs);
       if (first) {
         setWs(d);
@@ -981,11 +1123,12 @@ export default function Sessions({
     };
   }, [runId]);
 
-  async function start() {
+  // Runs the editor code, or one makefile target without touching the code.
+  async function start(make?: { file: string; target: string }) {
     setStarting(true);
     try {
-      const r = await api("ws_run", { id: cur, code });
-      setWs((w) => (w ? { ...w, code } : w));
+      const r = await api("ws_run", { id: cur, ...(make || { code }) });
+      if (!make) setWs((w) => (w ? { ...w, code } : w));
       await loadDetail(cur);
       setRunId(r.run);
     } catch (e) {
@@ -1005,7 +1148,8 @@ export default function Sessions({
   function insertExample(cmd: string, replace: boolean) {
     setCode((c) => {
       if (replace || !c.trim()) return cmd + "\n";
-      const step = cmd.startsWith("orbiter") ? cmd : "orbiter " + cmd;
+      // An option needs the program name to start a step of its own.
+      const step = cmd.startsWith("-") ? "orbiter " + cmd : cmd;
       return c.replace(/\s*$/, "") + "\n" + step + "\n";
     });
     setView("code");
@@ -1114,7 +1258,7 @@ export default function Sessions({
             <button
               className="primary run"
               disabled={!ws || starting || !code.trim()}
-              onClick={start}
+              onClick={() => start()}
             >
               <Play />
               {starting ? "Starting…" : "Run"}
@@ -1183,7 +1327,20 @@ export default function Sessions({
             onOpen={openFile}
             onRemoved={closeFile}
             active={view}
-          />
+          >
+            {makefiles.length > 0 && (
+              <Targets
+                key={cur}
+                makefiles={makefiles}
+                busy={!!active}
+                onRun={(file, target) => start({ file, target })}
+                onInsert={(line) => {
+                  insertExample(line, false);
+                  notify("Added to the commands: " + line);
+                }}
+              />
+            )}
+          </Files>
           <Output
             text={out}
             run={run}

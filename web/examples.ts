@@ -20,6 +20,13 @@ export const examples: Record<
     description: "Define a set and display the symbol table.",
     command: '-v 2 -define S -set -here "2,3,5,7,11,13" -end\n-print_symbols',
   },
+  Label: {
+    title: "Set from a label",
+    description:
+      "Give data a name on its own line and use it as $(NAME) in the commands below.",
+    command:
+      'PRIMES="2,3,5,7,11,13"\norbiter -v 2 -define S -set -here $(PRIMES) -end\\\n  -print_symbols',
+  },
   Report: {
     title: "GF(5) report",
     description: "Receive the TeX source and a compiled PDF.",

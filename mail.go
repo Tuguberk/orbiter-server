@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,7 +100,9 @@ func (a *App) resend(method, path string, payload any, id string, result any) er
 		}
 		return resendStatus(resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(result)
+	// A fetched message holds its text twice, plain and as HTML, and JSON escapes
+	// make both longer.
+	return json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(result)
 }
 func (a *App) send(to string, cc []string, subject, text string, files []File, id string, extra map[string]string) error {
 	if a.local {
@@ -192,12 +195,16 @@ func (a *App) receive(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
+// A message may also quote earlier ones or repeat its text as HTML, so it may be
+// larger than the job in it. A job over its own limit is answered with an error.
+const maxMailText = 4 * maxSource
+
 func (a *App) ingest(m Mail) (err error) {
 	email := address(m.From)
 	// The inbox may be one of several recipients (To or CC); everyone else on
 	// the message is copied on the answer.
 	cc, addressed := a.coRecipients(m, email)
-	if email == "" || !addressed || len(m.To)+len(m.CC) > 20 || len(m.Text) > 32768 || len(m.HTML) > 262144 {
+	if email == "" || !addressed || len(m.To)+len(m.CC) > 20 || len(m.Text) > maxMailText || len(m.HTML) > maxMailText {
 		log.Printf("Ignored e-mail %s: not addressed to the inbox, too many recipients, or text too long", m.ID)
 		return
 	}
@@ -439,7 +446,6 @@ func (a *App) enqueueFiles(email, title, cmd string, parent int64, id, mid strin
 // enqueueFull queues a job. cont is an earlier job of the same user whose files
 // the new job continues from (an e-mail reply), or 0.
 func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string, files []File, inputErr error, cont int64, th thread) string {
-	plan, parseErr := parsePipeline(cmd)
 	tx, e := a.db.Begin()
 	check(e)
 	defer tx.Rollback()
@@ -498,10 +504,24 @@ func (a *App) enqueueFull(email, title, cmd string, parent int64, id, mid string
 		msg = inputErr.Error()
 	case contErr != "":
 		msg = contErr
-	case parseErr != nil:
-		msg = parseErr.Error()
-	case plan.Estimate > jobTimeout:
-		msg = "Not started. Estimated runtime " + plan.Estimate.String() + " exceeds the " + strconv.Itoa(jobMinutes) + "-minute job limit."
+	default:
+		// MAKE lines need the input files the job will have.
+		available := files
+		if cont != 0 {
+			available = carried
+		} else if parent != 0 {
+			var data []byte
+			if e := tx.QueryRow("SELECT data FROM inputs WHERE job=?", parent).Scan(&data); e != nil && !errors.Is(e, sql.ErrNoRows) {
+				check(e)
+			}
+			available = decode(data)
+		}
+		plan, err := parsePipeline(cmd, available...)
+		if err != nil {
+			msg = err.Error()
+		} else if plan.Estimate > jobTimeout {
+			msg = "Not started. Estimated runtime " + plan.Estimate.String() + " exceeds the " + strconv.Itoa(jobMinutes) + "-minute job limit."
+		}
 	}
 	if msg != "" {
 		if id != "" && count < 12 {
@@ -594,6 +614,12 @@ func (a *App) deliverOne() bool {
 	a.deliverJob(j)
 	return true
 }
+func mailRank(f File) int {
+	if strings.EqualFold(path.Ext(f.Name), ".pdf") {
+		return 0
+	}
+	return 1
+}
 func (a *App) deliverJob(j map[string]any) {
 	id := j["id"].(int64)
 	var files []File
@@ -601,7 +627,10 @@ func (a *App) deliverJob(j map[string]any) {
 	text := fmt.Sprintf("Orbiter job #%d · %s\n%s\n%s\n\n%s/?job=%d", id, j["state"], j["title"], j["note"], a.origin, id)
 	// Preserve Orbiter-specific formats in the dashboard without letting a
 	// restricted email attachment prevent the delivery of the entire result.
-	for _, f := range decode(j["files"]) {
+	results := decode(j["files"])
+	// PDFs first, so that they are the last to be left out for their size.
+	slices.SortStableFunc(results, func(x, y File) int { return mailRank(x) - mailRank(y) })
+	for _, f := range results {
 		switch strings.ToLower(path.Ext(f.Name)) {
 		case ".tex", ".csv", ".pdf", ".txt", ".png", ".jpg", ".jpeg", ".bmp":
 			// E-mail providers cap the message size: larger results stay in the portal.
