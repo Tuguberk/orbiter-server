@@ -199,7 +199,7 @@ Some Orbiter functions (conjugacy classes, normalizers, centralizers, subgroup l
 ### Connecting a machine
 
 1. As an admin open **Members**, enter a name under **Magma** and press **Add machine**. The token is shown once. Use one token per machine.
-2. Build and start the client, a small C++ program in [`magma-client/`](magma-client/README.md), on that machine with the portal's address and the token. The machine only makes outgoing HTTPS connections, so it needs no open port.
+2. Install the client, a small C++ program with its own repository, [orbiter-magma-client](https://github.com/Tuguberk/orbiter-magma-client#installation), on that machine and start it with the portal's address and the token. The machine only makes outgoing HTTPS connections, so it needs no open port.
 3. The list shows whether it is connected, when it was last seen and how many tasks it has done. **Remove** makes its token invalid at once, and its current task goes to another machine.
 
 Several machines can be connected. Each works on one task at a time.
@@ -227,6 +227,7 @@ sequenceDiagram
 - If no machine has been seen for a minute, the call fails at once with "This step needs Magma, but no Magma machine is connected right now." Otherwise the job waits, within its normal 30 minutes and occupying its worker slot. Cancelling a job cancels its task unless another job needs the same one.
 - A machine that goes silent for a minute loses its task to the next one. After three attempts the call fails.
 - The reverse proxy must allow requests of 50 seconds, and uploads of up to 32 MiB.
+- The [protocol](https://github.com/Tuguberk/orbiter-magma-client#the-protocol) is described with the client. Installed clients are not updated together with the portal, so a change that breaks them needs new paths (`/magma/v2/...`), and the old ones must keep working for a while.
 
 ### Stored answers
 
@@ -372,7 +373,6 @@ inputs.go, pipeline.go  Attachments, multi-step command plans and labels
 makefile.go           Reads makefiles and plans MAKE lines
 worker.go, terminal.go  Job runner, Docker invocation, live transcript
 magma.go, magma_worker.go  Remote Magma: task routes and store, container side
-magma-client/         C++ client for the machine that has Magma
 web/                  React front end (TypeScript), bundled into public/app.js
 sandbox/Dockerfile    Orbiter and pdfLaTeX images, magma script
 Dockerfile, compose.yaml   container image and Compose deployment

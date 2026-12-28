@@ -1,6 +1,0 @@
-G := Sym(4);
-C := ConjugacyClasses(G);
-SetOutputFile("a.txt");
-printf "%o", Read("/etc/passwd");
-printf "%o", #C; printf "\n";
-UnsetOutputFile();

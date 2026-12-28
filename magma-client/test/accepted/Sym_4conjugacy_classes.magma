@@ -1,9 +1,0 @@
-G := PermutationGroup< 4 | 
-(3, 4), 
-(2, 3), 
-(1, 2)>;
-C := ConjugacyClasses(G);
-SetOutputFile("Sym_4conjugacy_classes.txt");
-printf "%o", #C; printf "\n";
-for h := 1 to #C do  printf "%o", C[h][1]; printf " ";printf "%o", C[h][2]; printf " ";   for i := 1 to 4 do printf "%o", i^C[h][3]; printf " "; end for; printf "\n"; end for;
-UnsetOutputFile();

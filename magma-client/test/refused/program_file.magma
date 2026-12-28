@@ -1,5 +1,0 @@
-G := Sym(4);
-C := ConjugacyClasses(G);
-SetOutputFile("task.magma");
-printf "%o", #C; printf "\n";
-UnsetOutputFile();

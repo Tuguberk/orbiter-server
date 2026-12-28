@@ -1,5 +1,0 @@
-G := Sym(4);
-C := ConjugacyClasses(G);
-SetOutputFile(".bashrc");
-printf "%o", #C; printf "\n";
-UnsetOutputFile();
